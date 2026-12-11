@@ -14,6 +14,7 @@ MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한
 | `lib/server.py` | `project.toml`을 읽고, QA 환경과 다른 가상 환경에 프로젝트를 설치하고, 띄우고, 준비될 때까지 기다리고, 끝나면 멈춤 |
 | `lib/client.py` | httpx 도우미: 기본 URL 클라이언트, 프로젝트의 인증 헤더, 여러 요청 동시에 보내기 |
 | `lib/data.py` | 테스트 데이터: 겹치지 않는 이름, 특이한 입력(빈 값, 아주 긴 값, 특이한 유니코드)의 hypothesis 전략 |
+| `lib/result.py` | qa.yml이 올리는 `qa-result.json` 만들기 |
 | `lib/openapi.py` | 실행 중인 서버의 OpenAPI 문서에 있는 모든 동작을 schemathesis로 훑기. 지금은 서버 오류(5xx)만 실패 |
 | `projects/<프로젝트 id>/` | `project.toml`, `conftest.py`, 테스트 |
 | `tests/` | `lib/`의 단위 테스트 |
@@ -63,6 +64,21 @@ MAO 서버가 `workflow_dispatch`로 시작합니다. 입력은 `project`(프로
 3. QA 의존성을 설치하고 `pytest projects/<project>`를 실행합니다.
 
 테스트가 하나라도 실패하거나 프로젝트를 설치·실행하지 못하면 실행이 실패합니다. 제한 시간은 20분, 권한은 읽기만입니다.
+
+실행마다, 실패해도, 결과를 artifact `qa-result`(파일 하나 `qa-result.json`)로 올립니다. MAO 서버는 이 파일을 읽습니다.
+
+```json
+{"project": "mao-server", "sha": "<검사한 커밋>", "passed": false,
+ "counts": {"passed": 0, "failed": 2, "errors": 0, "skipped": 0},
+ "failures": [{"test": "<pytest node id>", "message": "<실패 메시지, 앞 2000자까지>"}],
+ "setup_error": null}
+```
+
+- 보통은 pytest가 `--qa-result`로 씁니다(`lib/result.py`, `conftest.py`). 세는 방법은 pytest의 요약과 같습니다.
+- 프로젝트를 설치·실행하지 못했으면(`ProjectError`) `setup_error`에 이유를 적고, 개수는 모두 0, `failures`는 비웁니다.
+- pytest까지 가지 못한 실행(잘못된 입력, checkout 실패, QA 의존성 설치 실패)은 qa.yml이 `python -m lib.result`로
+  `setup_error`만 적은 파일을 씁니다.
+- `passed`는 실패도 오류도 없고 `setup_error`가 `null`일 때만 `true`입니다.
 
 ## 규칙
 
