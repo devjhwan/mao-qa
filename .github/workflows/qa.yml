@@ -1,0 +1,92 @@
+# QA tests of one commit of one MAO project. Started by the MAO server (workflow_dispatch).
+# Every run, also a failed one, uploads the artifact qa-result with qa-result.json (lib/result.py).
+name: QA
+run-name: QA ${{ inputs.project }} ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Project id (a directory under projects/)
+        required: true
+        type: string
+      sha:
+        description: Commit of the project repository to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT: ${{ inputs.project }}
+      SHA: ${{ inputs.sha }}
+      RESULT: ${{ github.workspace }}/qa-result.json
+    steps:
+      - name: Check out mao-qa at the ref this run was started on
+        uses: actions/checkout@v4
+        with:
+          path: qa
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Read the project repository from project.toml
+        id: project
+        working-directory: qa
+        run: |
+          [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9-]*$ && -f "projects/$PROJECT/project.toml" ]] \
+            || { echo "::error::unknown project '$PROJECT'"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full commit hash"; exit 1; }
+          python -c 'import sys, tomllib; print("repo=" + tomllib.load(open(sys.argv[1], "rb"))["repo"])' \
+            "projects/$PROJECT/project.toml" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the project at the commit
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.project.outputs.repo }}
+          ref: ${{ inputs.sha }}
+          path: project
+          persist-credentials: false
+
+      - name: Install the QA dependencies
+        id: deps
+        working-directory: qa
+        run: python -m pip install -q .
+
+      - name: Run the QA tests
+        working-directory: qa
+        env:
+          QA_PROJECT_SOURCE: ${{ github.workspace }}/project
+        run: python -m pytest "projects/$PROJECT" --qa-result "$RESULT" --qa-project "$PROJECT" --qa-sha "$SHA"
+
+      # pytest writes qa-result.json itself, also when tests fail or the project cannot be installed
+      # or started. This covers the runs that stopped before pytest ran or before it could write.
+      - name: Write qa-result.json if pytest did not
+        if: always()
+        working-directory: qa
+        env:
+          INPUTS: ${{ steps.project.outcome }}
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          DEPS: ${{ steps.deps.outcome }}
+        run: |
+          [ -f "$RESULT" ] && exit 0
+          if [ "$INPUTS" != success ]; then reason="invalid input: project '$PROJECT' or sha '$SHA'"
+          elif [ "$CHECKOUT" != success ]; then reason="could not check out the project at $SHA"
+          elif [ "$DEPS" != success ]; then reason="could not install the QA dependencies"
+          else reason="the QA run stopped before pytest wrote its result"; fi
+          python -m lib.result --out "$RESULT" --project "$PROJECT" --sha "$SHA" --setup-error "$reason"
+
+      - name: Upload qa-result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-result
+          path: ${{ env.RESULT }}
+          if-no-files-found: error

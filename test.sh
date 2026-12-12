@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# The project's check. CI runs this file as the "test" check.
-# Replace the line below with the commands that test this project.
-# CI installs nothing: install the project's dependencies here first
-# (e.g. python -m pip install -r requirements.txt), then run the tests.
+# The "test" check of this repository (CI runs it on every pull request).
+# Unit tests of lib/, then show that every project's tests are collected without error.
+# It never starts a project: that is qa.yml's job.
 set -euo pipefail
-echo "No tests yet."
+cd "$(dirname "$0")"
+python -m pip install -q .
+python -m pytest -q tests
+python -m pytest -q --collect-only projects
