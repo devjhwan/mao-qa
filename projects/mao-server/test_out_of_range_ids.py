@@ -181,3 +181,13 @@ def test_many_out_of_range_requests_at_once(client, server, lab, project):
     answers = send_concurrently(server, requests, headers=dict(project.auth_headers))
     assert [r.status_code for r in answers] == [404] * 20 + [200] * 5, [r.text for r in answers if r.status_code == 500]
     assert client.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize("spelling", [f"+{2**63}", f"{2**63}.0", f" {2**63}", f"{-(2**64)}"])
+def test_other_spellings_of_an_out_of_range_path_id_answer_like_missing(client, spelling):
+    """The path parser takes these as integers; they get the missing answer and message, like a plain 2^63."""
+    for path, code, noun in ((f"/jobs/{spelling}", "JOB_NOT_FOUND", "job"),
+                             (f"/issues/{spelling}", "ISSUE_NOT_FOUND", "issue")):
+        r = client.get(path)
+        assert answer(r) == (404, code), path
+        assert r.json()["error"]["message"].startswith(f"{noun} ") and r.json()["error"]["message"].endswith(" not found")
