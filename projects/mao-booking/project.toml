@@ -1,0 +1,19 @@
+# mao-booking: resource booking API (FastAPI). Started with `python -m booking`.
+repo = "devjhwan/mao-booking"
+install = "python -m pip install -q -r requirements.txt"
+run = "python -m booking"
+port = 18001
+ready_path = "/openapi.json"
+openapi_path = "/openapi.json"
+
+# {port} and {tmp} (an empty directory for this run) are filled in by lib/server.py.
+[env]
+BOOKING_ADMIN_TOKEN = "qa-booking-admin-token"
+BOOKING_PORT = "{port}"
+BOOKING_DB_PATH = "{tmp}/booking.db"
+BOOKING_TEST_CLOCK = "1"  # enables PUT /test/clock and POST /test/reset
+
+# Admin token, and the user id the user endpoints (/me/bookings, POST /bookings) require.
+[auth.headers]
+Authorization = "Bearer qa-booking-admin-token"
+X-User-Id = "qa-user"

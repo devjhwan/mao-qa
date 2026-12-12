@@ -1,0 +1,22 @@
+# mao-server: the MAO job server (FastAPI). Started with `python -m board`.
+repo = "devjhwan/mao-server"
+install = "python -m pip install -q ."
+run = "python -m board"
+port = 18002
+ready_path = "/health"
+# mao-server serves no OpenAPI document (openapi_url=None), so the app prints the one it would serve.
+openapi_command = "python -c 'import json; from board.main import create_app; print(json.dumps(create_app().openapi()))'"
+
+# No MAO_GITHUB_TOKEN and no routine token: the server never starts sessions, and the dead
+# proxy makes every outbound call (GitHub, the routine API) fail instead of leaving this machine.
+[env]
+MAO_ADMIN_TOKEN = "qa-mao-server-admin-token-0123456789"
+MAO_HOST = "127.0.0.1"
+MAO_PORT = "{port}"
+MAO_JOBS_DB_PATH = "{tmp}/jobs.db"
+MAO_POLL_SECONDS = "3600"
+HTTP_PROXY = "http://127.0.0.1:9"
+HTTPS_PROXY = "http://127.0.0.1:9"
+
+[auth.headers]
+Authorization = "Bearer qa-mao-server-admin-token-0123456789"

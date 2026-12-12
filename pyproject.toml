@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mao-qa"
+version = "0.1.0"
+description = "Regression, integration and security tests for MAO projects, over HTTP only"
+requires-python = ">=3.11"
+dependencies = [
+    "pytest==9.2.0",
+    "httpx==0.29.0",
+    "hypothesis==6.173.2",
+    "schemathesis==4.35.3",
+]
+
+# Installs only the dependencies; lib/ is imported from the checkout (pythonpath below).
+[tool.setuptools]
+packages = []
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+# Every project has its own conftest.py and test files with the same names.
+addopts = "--import-mode=importlib"
+# A bare `pytest` runs only the lib unit tests; project tests start servers.
+testpaths = ["tests"]
+
+# Limits read by conftest.py and lib/. Start small; raise them when the suites are stable.
+[tool.mao-qa]
+hypothesis-max-examples = 25   # the default Hypothesis profile
+schemathesis-max-examples = 10 # per operation in the OpenAPI sweep
+install-timeout = 600          # seconds for a project's install command
+ready-timeout = 60             # seconds for a started project to answer its ready URL
