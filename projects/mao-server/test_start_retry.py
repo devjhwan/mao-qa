@@ -110,7 +110,7 @@ def is_waiting(job):
 
 
 def types(job):
-    return [e["type"] for e in job["events"]]
+    return [e["action"] for e in job["events"]]
 
 
 def test_an_unreachable_routine_api_is_retried_too(unreachable):
