@@ -191,6 +191,13 @@ class _Old:
         self.expected: dict[int, str] = {}
         with closing(sqlite3.connect(path)) as conn:
             conn.execute("ALTER TABLE jobs DROP COLUMN stage")
+            conn.execute("ALTER TABLE jobs DROP COLUMN summary")  # added by version 14
+            # events as it was before version 16 (job 57), and no issue_revisions yet
+            conn.execute("DROP TABLE events")
+            conn.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, "
+                         "job_id INTEGER, type TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', actor TEXT, "
+                         "at TEXT NOT NULL)")
+            conn.execute("DROP TABLE issue_revisions")
             conn.execute("PRAGMA user_version = 13")
             conn.commit()
 

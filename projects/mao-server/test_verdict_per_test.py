@@ -179,7 +179,7 @@ def test_the_four_refusals_store_nothing(client, lab):
     assert code(lab["note"](foreign, T1)) == (400, "WRONG_RUN")
     rows = client.get(f"/projects/{lab['project']}/results").json()
     assert [n for row in rows for n in row["notes"]] == []
-    assert [e["type"] for e in client.get(f"/jobs/{job}").json()["events"]] == ["queued"]
+    assert [e["action"] for e in client.get(f"/jobs/{job}").json()["events"]] == ["queued"]
 
 
 def test_break_runs_keep_todays_shape_and_first_note(client, lab):

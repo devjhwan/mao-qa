@@ -70,7 +70,7 @@ def lab(client, db_path):
     def events(type_="qa_retried"):
         r = client.get(f"/jobs/{job_id}")
         assert r.status_code == 200, r.text
-        return [e for e in r.json()["events"] if e["type"] == type_]
+        return [e for e in r.json()["events"] if e["action"] == type_]
 
     def results():
         r = client.get(f"/projects/{project}/results")
