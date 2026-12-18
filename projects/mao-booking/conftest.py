@@ -1,6 +1,7 @@
 """Fixtures of this project. `running_project` installs and starts it from project.toml.
 
-`demo_project` starts a second instance in demo mode (BOOKING_DEMO=1), with the test clock, on its own port.
+`demo_project` starts a second instance of the same install in demo mode (BOOKING_DEMO=1), with the test clock, on
+its own port.
 """
 
 import time
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from lib.client import auth_headers, client as make_client
-from lib.server import load_project, project_fixture, run_project, source_dir
+from lib.server import load_project, project_fixture, start
 
 PROJECT = load_project(Path(__file__).parent)
 running_project = project_fixture(PROJECT)
@@ -35,8 +36,8 @@ def wait_for_reset(http, at: str, timeout: float = DAILY_CHECK_SECONDS + 10) -> 
 
 
 @pytest.fixture(scope="session")
-def demo_project(tmp_path_factory):
-    with run_project(DEMO_PROJECT, source_dir(), tmp_path_factory.mktemp("mao-booking-demo")) as running:
+def demo_project(running_project, tmp_path_factory):
+    with start(DEMO_PROJECT, running_project.installation, tmp_path_factory.mktemp("mao-booking-demo")) as running:
         with make_client(running.base_url, auth_headers(DEMO_PROJECT)) as http:
             assert http.put("/test/clock", json={"now": PARKED_RESET}).status_code == 200
             assert wait_for_reset(http, PARKED_RESET), "the daily reset did not run after the clock passed 04:00"

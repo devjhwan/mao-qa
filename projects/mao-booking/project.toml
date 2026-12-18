@@ -1,7 +1,10 @@
 # mao-booking: resource booking API (FastAPI). Started with `python -m booking`.
 repo = "devjhwan/mao-booking"
+image = "python:3.13-slim"
 install = "python -m pip install -q -r requirements.txt"
-run = "python -m booking"
+# `python -m booking` binds 127.0.0.1 only, which is not reachable through the container's published port.
+# This starts the same main() with uvicorn bound to every interface of the container.
+run = '''python -c "import sys, uvicorn; serve = uvicorn.run; uvicorn.run = lambda app, **kw: serve(app, **{**kw, 'host': '0.0.0.0'}); from booking.__main__ import main; sys.exit(main())"'''
 port = 18001
 ready_path = "/openapi.json"
 openapi_path = "/openapi.json"

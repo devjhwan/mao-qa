@@ -1,7 +1,7 @@
 """Refused session starts are retried (job 27, issue #20).
 
 The project instance of conftest.py has no routine token, so it never starts a session. These tests start another
-instance of the same checkout (its virtual environment, no reinstall) with a routine token:
+instance of the same install (its own container, no reinstall) with a routine token:
 
 - `unreachable`: the routine API cannot be connected to at all.
 
@@ -9,16 +9,16 @@ It ticks every second and has MAO_JOB_TIMEOUT_HOURS=2. Everything checked goes o
 """
 
 import socket
-import subprocess
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
 
 from lib.client import client as make_client
 from lib.data import unique
-from lib.server import stop, wait_ready
+from lib.server import start
 
 ADMIN = "qa-mao-server-retry-admin-token-0123456789"
 TIMEOUT_HOURS = 2
@@ -32,29 +32,18 @@ def _free_port() -> int:
 
 @contextmanager
 def _instance(running_project, workdir, overrides):
-    """Another server from the same checkout and virtual environment, with its own port and database."""
-    port = _free_port()
-    workdir.mkdir(parents=True, exist_ok=True)
-    env = dict(running_project.env) | {"MAO_PORT": str(port), "MAO_JOBS_DB_PATH": str(workdir / "jobs.db"),
-                                       "MAO_ADMIN_TOKEN": ADMIN, "MAO_POLL_SECONDS": "1",
-                                       "MAO_ROUTINE_TOKEN": "qa-routine-token",
-                                       "MAO_JOB_TIMEOUT_HOURS": str(TIMEOUT_HOURS)} | overrides
-    log = workdir / "server.log"
-    with log.open("wb") as out:
-        process = subprocess.Popen(running_project.project.run, shell=True, cwd=running_project.source, env=env,
-                                   stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-    base = f"http://127.0.0.1:{port}"
-    try:
-        wait_ready(base + "/health", process, 60, log)
-        with make_client(base, {"Authorization": f"Bearer {ADMIN}"}) as http:
-            yield {"client": http, "log": log}
-    finally:
-        stop(process)
+    """Another server of the same install, in its own container with its own port and database."""
+    project = running_project.project
+    env = project.env | {"MAO_ADMIN_TOKEN": ADMIN, "MAO_POLL_SECONDS": "1", "MAO_ROUTINE_TOKEN": "qa-routine-token",
+                         "MAO_JOB_TIMEOUT_HOURS": str(TIMEOUT_HOURS)} | overrides
+    with start(replace(project, port=_free_port(), env=env), running_project.installation, workdir) as instance:
+        with make_client(instance.base_url, {"Authorization": f"Bearer {ADMIN}"}) as http:
+            yield {"client": http, "log": instance.log}
 
 
 @pytest.fixture(scope="module")
 def unreachable(running_project, tmp_path_factory):
-    closed = f"http://127.0.0.1:{_free_port()}"  # nothing listens here
+    closed = f"http://127.0.0.1:{_free_port()}"  # nothing listens here in the container
     with _instance(running_project, tmp_path_factory.mktemp("unreachable"),
                    {"HTTPS_PROXY": closed, "HTTP_PROXY": closed}) as instance:
         yield instance
