@@ -186,16 +186,25 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+# Columns that schema versions after 13 add; a schema 12 database has none of them.
+LATER_COLUMNS = [("jobs", "stage")]  # schema 14
+
+
 def test_projects_of_a_previous_database_read_as_empty(client, running_project, tmp_path):
-    """Schema 12 is schema 13 without projects.description: copy the server's database, drop the column, start a second
-    server on the copy and read the projects that were there."""
+    """Schema 12 is schema 13 without projects.description: copy the server's database, take it back to schema 12 (drop
+    projects.description and every column added after it, such as jobs.stage of schema 14), start a second server on
+    the copy and read the projects that were there. The copy must come back at the server's own schema version."""
     before = [new_project(client), new_project(client, qa=False, checks=["a", "b"])]
     old_db = tmp_path / "old.db"
     with closing(sqlite3.connect(running_project.env["MAO_JOBS_DB_PATH"], timeout=10)) as src, \
             closing(sqlite3.connect(old_db)) as dst:
         src.backup(dst)
-        assert dst.execute("PRAGMA user_version").fetchone()[0] == 13
+        version = dst.execute("PRAGMA user_version").fetchone()[0]
+        assert version >= 13
         dst.execute("ALTER TABLE projects DROP COLUMN description")
+        for table, column in LATER_COLUMNS:
+            if column in [row[1] for row in dst.execute(f"PRAGMA table_info({table})")]:
+                dst.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         dst.execute("PRAGMA user_version = 12")
         dst.commit()
 
@@ -219,4 +228,4 @@ def test_projects_of_a_previous_database_read_as_empty(client, running_project, 
     finally:
         stop(process)
     with closing(sqlite3.connect(old_db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == version
