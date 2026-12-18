@@ -183,6 +183,9 @@ def _gone(url: str, timeout: float = 30) -> None:
     raise AssertionError(f"{url} still answers {timeout} s after the server was stopped")
 
 
+LATER_JOB_COLUMNS = ["summary"]  # schema 15
+
+
 class _Old:
     """A database as a server from before stages left it, filled with jobs at every point of the flow."""
 
@@ -191,6 +194,9 @@ class _Old:
         self.expected: dict[int, str] = {}
         with closing(sqlite3.connect(path)) as conn:
             conn.execute("ALTER TABLE jobs DROP COLUMN stage")
+            for column in LATER_JOB_COLUMNS:  # added after schema 13
+                if column in [row[1] for row in conn.execute("PRAGMA table_info(jobs)")]:
+                    conn.execute(f"ALTER TABLE jobs DROP COLUMN {column}")
             conn.execute("PRAGMA user_version = 13")
             conn.commit()
 

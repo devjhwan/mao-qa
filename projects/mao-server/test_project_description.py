@@ -187,7 +187,7 @@ def _free_port() -> int:
 
 
 # Columns that schema versions after 13 add; a schema 12 database has none of them.
-LATER_COLUMNS = [("jobs", "stage")]  # schema 14
+LATER_COLUMNS = [("jobs", "stage"), ("jobs", "summary")]  # schema 14, 15
 
 
 def test_projects_of_a_previous_database_read_as_empty(client, running_project, tmp_path):
