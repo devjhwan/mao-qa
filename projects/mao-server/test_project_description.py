@@ -187,7 +187,22 @@ def _free_port() -> int:
 
 
 # Columns that schema versions after 13 add; a schema 12 database has none of them.
-LATER_COLUMNS = [("jobs", "stage")]  # schema 14
+LATER_COLUMNS = [("jobs", "stage"), ("jobs", "summary")]  # schema 14, 15
+
+
+def _events_before_16(db: sqlite3.Connection) -> None:
+    """Take events back to its shape before schema 16 (job 57) and drop issue_revisions, which 16 adds."""
+    if "item_type" not in [row[1] for row in db.execute("PRAGMA table_info(events)")]:
+        return
+    db.execute("CREATE TABLE events_old (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, job_id INTEGER, "
+               "type TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', actor TEXT, at TEXT NOT NULL)")
+    db.execute("INSERT INTO events_old SELECT e.id, CASE e.item_type WHEN 'project' THEN e.item_id ELSE j.project_id END, "
+               "j.id, CASE e.item_type WHEN 'project' THEN 'project_' || e.action ELSE e.action END, e.detail, "
+               "NULLIF(e.actor, 'system'), e.at FROM events e LEFT JOIN jobs j "
+               "ON e.item_type = 'job' AND j.id = CAST(e.item_id AS INTEGER) WHERE e.item_type != 'issue'")
+    db.execute("DROP TABLE events")
+    db.execute("ALTER TABLE events_old RENAME TO events")
+    db.execute("DROP TABLE IF EXISTS issue_revisions")
 
 
 def test_projects_of_a_previous_database_read_as_empty(client, running_project, tmp_path):
@@ -205,6 +220,7 @@ def test_projects_of_a_previous_database_read_as_empty(client, running_project, 
         for table, column in LATER_COLUMNS:
             if column in [row[1] for row in dst.execute(f"PRAGMA table_info({table})")]:
                 dst.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        _events_before_16(dst)
         dst.execute("PRAGMA user_version = 12")
         dst.commit()
 

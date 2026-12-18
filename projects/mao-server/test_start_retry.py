@@ -196,7 +196,7 @@ def is_waiting(job):
 
 
 def types(job):
-    return [e["type"] for e in job["events"]]
+    return [e["action"] for e in job["events"]]
 
 
 # --- a 429 waits, and the attempt leaves nothing behind
@@ -259,7 +259,7 @@ def test_due_retries_keep_the_first_refusal_and_count_as_automatic_then_start_on
     second = lab.wait_job(job_id, lambda j: j["detail"].endswith("second"), what="the second refusal")
     assert second["start_refused_at"] == first["start_refused_at"]
     assert second["state"] == "queued" and second["runs"] == []
-    assert [(e["type"], e["detail"]) for e in second["events"]] == [
+    assert [(e["action"], e["detail"]) for e in second["events"]] == [
         ("queued", ""), ("start_retried", "routine API answered 429: first")]
     lab.make_due(job_id)
     job = lab.wait_job(job_id, lambda j: j["state"] == "running", what="the start")
@@ -393,3 +393,14 @@ def test_a_429_with_an_absurd_retry_after_is_still_a_refusal_that_starts_nothing
     assert job["state"] in ("queued", "failed"), (job["state"], job["detail"])
     assert job["runs"] == [] or job["state"] == "failed"
     assert "running" not in types(job)
+
+
+def test_the_servers_own_events_are_by_system(lab):
+    """Job 57: what the server does by itself is stored with actor `system`; what a token asked for, by its name."""
+    lab = lab(too_many(text="first"), started())
+    job_id = lab.add_job()
+    lab.wait_job(job_id, is_waiting)
+    lab.make_due(job_id)
+    job = lab.wait_job(job_id, lambda j: j["state"] == "running", what="the start")
+    assert [(e["action"], e["actor"]) for e in job["events"]] == [
+        ("queued", "admin-env"), ("start_retried", "system"), ("running", "system")]

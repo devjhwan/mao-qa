@@ -46,8 +46,8 @@ def lab(client, db_path):
     def move(job_id, state, detail=""):
         """What the server's own set_state does: the state and an event of the same name."""
         _db(db_path, "UPDATE jobs SET state = ?, detail = ? WHERE id = ?", (state, detail, job_id))
-        _db(db_path, "INSERT INTO events (project_id, job_id, type, detail, actor, at) VALUES (?, ?, ?, ?, NULL, ?)",
-            (project, job_id, state, detail, _now()))
+        _db(db_path, "INSERT INTO events (item_type, item_id, action, detail, actor, at) VALUES ('job', ?, ?, ?, 'system', ?)",
+            (str(job_id), state, detail, _now()))
 
     def failed_job(detail="no pull request in time"):
         job_id = job()
@@ -80,7 +80,7 @@ def mcp(http, name, arguments):
 
 
 def cancels(job):
-    return [e["detail"] for e in job["events"] if e["type"] == "cancelled"]
+    return [e["detail"] for e in job["events"] if e["action"] == "cancelled"]
 
 
 # --- the request
@@ -96,7 +96,7 @@ def test_a_failed_job_is_cancelled_over_rest(client, lab, body, detail):
     job = lab["get"](job_id)
     assert job["state"] == "cancelled" and cancels(job) == [detail]
     # the failure stays in the history
-    assert [e["detail"] for e in job["events"] if e["type"] == "failed"] == ["no pull request in time"]
+    assert [e["detail"] for e in job["events"] if e["action"] == "failed"] == ["no pull request in time"]
 
 
 @pytest.mark.parametrize("arguments, detail", [({"reason": "clean up"}, "clean up"), ({}, "")])

@@ -94,7 +94,7 @@ def test_body_ids_out_of_range_answer_like_missing_and_store_nothing(client, lab
         for id_ in OUT + KEPT:
             assert answer(client.request(method, path, json=_fill(body, id_))) == missing, (path, body, id_)
     assert client.get("/jobs", params={"project_id": lab["project"], "size": 100}).json()["total_length"] == jobs_before
-    assert [e["type"] for e in client.get(f"/jobs/{lab['job']}").json()["events"]] == ["queued"]
+    assert [e["action"] for e in client.get(f"/jobs/{lab['job']}").json()["events"]] == ["queued"]
 
 
 def test_a_refused_out_of_range_issue_id_keeps_the_existing_link(client, lab):

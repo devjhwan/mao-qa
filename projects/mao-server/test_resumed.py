@@ -64,7 +64,7 @@ def mcp(http, name, arguments):
 
 
 def resumes(job):
-    return [e["detail"] for e in job["events"] if e["type"] == "resumed"]
+    return [e["detail"] for e in job["events"] if e["action"] == "resumed"]
 
 
 @pytest.mark.parametrize("state", ["running", "checking"])
