@@ -4,3 +4,7 @@ __pycache__/
 build/
 *.egg-info/
 .venv/
+node_modules/
+test-results/
+playwright-report/
+playwright-result.json
