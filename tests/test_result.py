@@ -1,7 +1,7 @@
 import json
 import textwrap
 
-from lib.result import MESSAGE_LIMIT, build, counts_and_failures, main, write
+from lib.result import MESSAGE_LIMIT, build, counts_and_failures, main, merge, part, write
 
 
 class Report:
@@ -47,6 +47,43 @@ def test_write_and_fallback_command(tmp_path):
     assert json.loads(out.read_text()) == build("p", "abc", {}, [], "could not check out")
     write(out, build("p", "abc", {}, [], None))
     assert json.loads(out.read_text())["passed"] is True
+
+
+PYTEST = part({"passed": 3, "failed": 1}, [("projects/p/test_a.py::test_x", "boom")], None)
+PLAYWRIGHT = part({"passed": 4, "skipped": 2}, [], None)
+
+
+def test_merge_sums_counts_and_concatenates_failures():
+    failed = part({"passed": 1, "errors": 1}, [("projects/p/a.spec.ts › phone › t", "bad")], None)
+    result = merge("p", "abc", {"pytest": PYTEST, "playwright": failed})
+    assert result == {"project": "p", "sha": "abc", "passed": False,
+                      "counts": {"passed": 4, "failed": 1, "errors": 1, "skipped": 0},
+                      "failures": [{"test": "projects/p/test_a.py::test_x", "message": "boom"},
+                                   {"test": "projects/p/a.spec.ts › phone › t", "message": "bad"}],
+                      "setup_error": None}
+
+
+def test_merge_passes_only_if_every_part_passed():
+    assert merge("p", "abc", {"playwright": PLAYWRIGHT})["passed"] is True
+    assert merge("p", "abc", {"pytest": part({"passed": 1}, [], None), "playwright": PLAYWRIGHT})["passed"] is True
+    # A part can fail without a counted failure (for example Playwright timed out the whole run).
+    timed_out = {**PLAYWRIGHT, "passed": False}
+    assert merge("p", "abc", {"pytest": part({"passed": 1}, [], None), "playwright": timed_out})["passed"] is False
+
+
+def test_merge_reports_setup_errors_and_missing_parts():
+    result = merge("p", "abc", {"pytest": part({}, [], "install failed"), "playwright": None})
+    assert result == build("p", "abc", {}, [], "install failed\nplaywright stopped before it wrote its result")
+
+
+def test_merge_command_reads_parts(tmp_path):
+    write(tmp_path / "pytest.json", build("p", "abc", {"passed": 3, "failed": 1},
+                                          [("projects/p/test_a.py::test_x", "boom")], None))
+    (tmp_path / "playwright.json").write_text("not json")
+    out = tmp_path / "qa-result.json"
+    main(["--out", str(out), "--project", "p", "--sha", "abc", "--part", f"pytest={tmp_path / 'pytest.json'}",
+          "--part", f"playwright={tmp_path / 'playwright.json'}"])
+    assert json.loads(out.read_text()) == merge("p", "abc", {"pytest": PYTEST, "playwright": None})
 
 
 def run_with_result(pytester, test_body):
