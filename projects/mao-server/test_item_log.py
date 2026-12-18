@@ -4,36 +4,18 @@ Events have item_type, item_id, action, detail, actor and at; the server's own c
 may be named so. Issues log created, edited (revision n), parent_changed, projects_changed, closed and reopened, and
 GET /issues/{id} mixes in some actions of its jobs. GET /issues/{id}/revisions[/{rev}] and GET /projects/{id}.
 
-Job moves the server makes only while it drives GitHub are written straight into the server's SQLite file. The
-upgrade is checked on a second server started on a copy made to look like schema 15. Everything checked goes over HTTP.
+Everything is set up and checked over HTTP and MCP; QA tests do not touch the server's database (issue #30).
 """
 
 import json
-import socket
-import sqlite3
-import subprocess
-from contextlib import closing, contextmanager
-from pathlib import Path
 
 import pytest
 
 from lib.client import client as make_client, send_concurrently
 from lib.data import unique
-from lib.server import stop, wait_ready
 
 ISSUE_ACTIONS = {"created", "edited", "parent_changed", "projects_changed", "closed", "reopened"}
 EVENT_KEYS = {"id", "item_type", "item_id", "action", "detail", "actor", "at"}
-
-
-@pytest.fixture(scope="module")
-def db_path(running_project):
-    return running_project.env["MAO_JOBS_DB_PATH"]
-
-
-def _db(path, sql, args=()):
-    with closing(sqlite3.connect(path, timeout=10)) as conn:
-        with conn:
-            return conn.execute(sql, args).lastrowid
 
 
 def _token(client, scope):
@@ -163,68 +145,6 @@ def test_concurrent_edits_each_get_their_own_revision(writer, lab):
     assert writer.get(f"/issues/{issue}").json()["title"] == revs[-1]["title"]
 
 
-# --- the mix of an issue's events
-
-
-def test_an_issue_shows_only_the_milestones_of_its_own_jobs(client, lab, db_path):
-    a = lab[0]
-    issue, other = _issue(client, [a]), _issue(client, [a])
-
-    def job(issue_id):
-        r = client.post("/jobs", json={"project_id": a, "title": "J", "request": "R", "criteria": ["c"],
-                                       "issue_id": issue_id})
-        assert r.status_code == 201, r.text
-        return r.json()["id"]
-
-    def event(job_id, action, detail=""):
-        return _db(db_path, "INSERT INTO events (item_type, item_id, action, detail, actor, at) "
-                            "VALUES ('job', ?, ?, ?, 'system', '2026-12-18T00:00:00Z')", (str(job_id), action, detail))
-
-    mine, theirs = job(issue), job(other)
-    shown = [event(mine, "running"), event(mine, "checking", "test: pending"),
-             event(mine, "checking", "needs a person to merge: changes .github/workflows/ci.yml"),
-             event(mine, "amended", "{}"), event(mine, "note", "bug: x"), event(mine, "resumed"),
-             event(mine, "checking", "QA: needs a person to merge"), event(mine, "staged"), event(mine, "released"),
-             event(mine, "failed", "x"), event(theirs, "staged")]
-    events = _events(client, issue)
-    jobs = [(e["item_id"], e["action"], e["detail"]) for e in events if e["item_type"] == "job"]
-    assert jobs == [(str(mine), "queued", ""),
-                    (str(mine), "checking", "needs a person to merge: changes .github/workflows/ci.yml"),
-                    (str(mine), "staged", ""), (str(mine), "released", ""), (str(mine), "failed", "x")]
-    assert [e["id"] for e in events] == sorted(e["id"] for e in events)
-    assert shown  # the ids are only there to keep the order readable
-
-    # cancelling shows; moving the job to the other issue takes all of its events along
-    assert client.post(f"/jobs/{mine}/cancel").status_code == 200
-    assert [e["action"] for e in _events(client, issue) if e["item_type"] == "job"][-1] == "cancelled"
-    assert client.put(f"/jobs/{mine}/issue", json={"issue_id": other}).status_code == 200
-    assert [e for e in _events(client, issue) if e["item_type"] == "job"] == []
-    assert {e["item_id"] for e in _events(client, other) if e["item_type"] == "job"} == {str(mine), str(theirs)}
-
-
-def test_ids_of_different_item_types_are_not_mixed(client, db_path):
-    """A project, a job and an issue may have the same id as text; each sees only its own events."""
-    project = unique("qa")
-    assert client.post("/projects", json={"id": project, "name": "QA", "repo": f"me/{project}",
-                                          "routine_id": "trig_1"}).status_code == 201
-    issue = _issue(client, [project])
-    r = client.post("/jobs", json={"project_id": project, "title": "J", "request": "R", "criteria": ["c"]})
-    job = r.json()["id"]
-    # a project named after the issue's and the job's ids
-    for item_id in {str(issue), str(job)}:
-        if client.get(f"/projects/{item_id}").status_code == 404:
-            assert client.post("/projects", json={"id": item_id, "name": "N", "repo": f"me/{unique('n')}",
-                                                  "routine_id": "trig_1"}).status_code == 201
-    # a job event under the issue's id, unlinked to it
-    _db(db_path, "INSERT INTO events (item_type, item_id, action, detail, actor, at) "
-                 "VALUES ('job', ?, 'staged', '', 'system', '2026-12-18T00:00:00Z')", (str(issue),))
-    assert {(e["item_type"], e["item_id"]) for e in _events(client, issue)} == {("issue", str(issue))}
-    for item_id in {str(issue), str(job)}:
-        assert {(e["item_type"], e["item_id"]) for e in client.get(f"/projects/{item_id}").json()["events"]} \
-            <= {("project", item_id)}
-    assert {(e["item_type"], e["item_id"]) for e in client.get(f"/jobs/{job}").json()["events"]} == {("job", str(job))}
-
-
 # --- revisions
 
 
@@ -297,116 +217,6 @@ def test_notes_carry_the_token_name(writer, lab):
     assert [(e["action"], e["actor"], e["item_type"], e["item_id"]) for e in events] == [
         ("queued", writer.token_name, "job", str(job)), ("note", writer.token_name, "job", str(job))]
     assert all("type" not in e for e in events)
-
-
-# --- the upgrade from schema 15
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-@contextmanager
-def _second_server(running_project, db: Path):
-    port = _free_port()
-    env = running_project.env | {"MAO_PORT": str(port), "MAO_JOBS_DB_PATH": str(db)}
-    log = db.with_suffix(".log")
-    with log.open("ab") as out:
-        process = subprocess.Popen(running_project.project.run, shell=True, cwd=running_project.source, env=env,
-                                   stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        wait_ready(f"http://127.0.0.1:{port}/health", process, 60, log)
-        with make_client(f"http://127.0.0.1:{port}", running_project.project.auth_headers) as http:
-            yield http
-    finally:
-        stop(process)
-
-
-OLD_EVENTS = [  # id, project_id, job_id, type, detail, actor, at  (job_id 0: the job made below)
-    (3, "P", None, "project_created", "", None, "2026-01-01T00:00:00Z"),
-    (5, "P", 0, "queued", "", "alice", "2026-01-01T00:01:00Z"),
-    (6, "P", 0, "running", "", None, "2026-01-01T00:02:00Z"),
-    (9, "P", None, "project_updated", '{"qa": false}', "alice", "2026-01-01T00:03:00Z"),
-    (12, "P", 0, "checking", "needs a person to merge: x", None, "2026-01-01T00:04:00Z"),
-    (13, "P", 0, "note", "bug: x", "bob", "2026-01-01T00:05:00Z"),
-]
-
-
-def test_a_schema_15_database_comes_out_in_the_new_shape(running_project, tmp_path):
-    db = tmp_path / "jobs.db"
-    with _second_server(running_project, db) as http:
-        project = unique("old")
-        assert http.post("/projects", json={"id": project, "name": "Old", "repo": f"me/{project}",
-                                            "routine_id": "trig_1"}).status_code == 201
-        issue = http.post("/issues", json={"project_ids": [project], "title": "Old title",
-                                           "body": "old\nbody"}).json()["id"]
-        bare = http.post("/issues", json={"project_ids": [project], "title": "Bare", "body": "x"}).json()["id"]
-        job = http.post("/jobs", json={"project_id": project, "title": "J", "request": "R", "criteria": ["c"],
-                                       "issue_id": issue}).json()["id"]
-    with closing(sqlite3.connect(db)) as conn:
-        conn.executescript(f"""
-            DROP TABLE events; DROP TABLE issue_revisions; DROP TABLE notes; DROP TABLE grades;
-            CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, job_id INTEGER,
-                type TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', actor TEXT, at TEXT NOT NULL);
-            CREATE INDEX idx_events_job ON events(job_id, id);
-            CREATE TABLE grades (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES jobs(id),
-                code TEXT NOT NULL CHECK (code IN ('before', 'final', 'single')), commit_sha TEXT NOT NULL,
-                tests_commit TEXT NOT NULL, passed INTEGER NOT NULL, failed INTEGER NOT NULL,
-                invalid INTEGER NOT NULL, at TEXT NOT NULL, actor TEXT);
-            CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES jobs(id),
-                run_id INTEGER REFERENCES runs(id), kind TEXT NOT NULL, label TEXT NOT NULL, text TEXT NOT NULL,
-                at TEXT NOT NULL, actor TEXT, test TEXT);
-            UPDATE issues SET updated_at = '2026-02-03T04:05:06Z' WHERE id = {issue};
-            PRAGMA user_version = 15;
-        """)
-        conn.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)",
-                         [(i, project, job if j == 0 else None, t, d, a, at) for i, _, j, t, d, a, at in OLD_EVENTS])
-        conn.execute("UPDATE sqlite_sequence SET seq = 40 WHERE name = 'events'")  # rows 14..40 were deleted
-        sha = "a" * 40
-        conn.execute("INSERT INTO grades VALUES (7, ?, 'single', ?, ?, 1, 0, 0, '2026-01-01T00:00:00Z', NULL)",
-                     (job, sha, sha))
-        conn.execute("INSERT INTO grades VALUES (8, ?, 'final', ?, ?, 2, 1, 0, '2026-01-01T00:00:00Z', 'alice')",
-                     (job, sha, sha))
-        conn.execute("INSERT INTO notes VALUES (4, ?, NULL, 'bug', 'x', 't', '2026-01-01T00:00:00Z', NULL, NULL)",
-                     (job,))
-        conn.commit()
-
-    with _second_server(running_project, db) as http:
-        expected_job = [{"id": i, "item_type": "job", "item_id": str(job), "action": t, "detail": d,
-                         "actor": a or "system", "at": at} for i, _, j, t, d, a, at in OLD_EVENTS if j == 0]
-        assert http.get(f"/jobs/{job}").json()["events"] == expected_job
-        assert http.get(f"/projects/{project}").json()["events"] == [
-            {"id": 3, "item_type": "project", "item_id": project, "action": "created", "detail": "",
-             "actor": "system", "at": "2026-01-01T00:00:00Z"},
-            {"id": 9, "item_type": "project", "item_id": project, "action": "updated", "detail": '{"qa": false}',
-             "actor": "alice", "at": "2026-01-01T00:03:00Z"}]
-        # no past issue event is invented; the issue sees its job's queued and needs-a-person stop
-        assert [(e["item_type"], e["action"]) for e in http.get(f"/issues/{issue}").json()["events"]] == [
-            ("job", "queued"), ("job", "checking")]
-        # one revision per issue: its title and body as they are, by system, at its updated_at
-        revs = http.get(f"/issues/{issue}/revisions").json()
-        assert [(r["title"], r["actor"], r["at"]) for r in revs] == [("Old title", "system", "2026-02-03T04:05:06Z")]
-        assert http.get(f"/issues/{issue}/revisions/{revs[0]['id']}").json()["body"] == "old\nbody"
-        bare_revs = http.get(f"/issues/{bare}/revisions").json()
-        assert [r["title"] for r in bare_revs] == ["Bare"]
-        assert http.get(f"/issues/{bare}/revisions/{bare_revs[0]['id']}").json()["body"] == "x"
-        grades = http.get(f"/projects/{project}/results").json()[0]["grades"]
-        # an edit after the upgrade compares with the migrated revision
-        assert http.patch(f"/issues/{issue}", json={"title": "Old title", "body": "old\nbody"}).status_code == 200
-        r = http.patch(f"/issues/{issue}", json={"title": "New title"})
-        assert r.status_code == 200, r.text
-        edited = [e for e in http.get(f"/issues/{issue}").json()["events"] if e["item_type"] == "issue"]
-        assert [e["action"] for e in edited] == ["edited"]
-        assert edited[0]["id"] > 40, "an event id of a deleted row was used again"
-        assert http.post(f"/jobs/{job}/cancel").json()["state"] == "cancelled"
-    with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
-        assert conn.execute("SELECT id, actor FROM grades ORDER BY id").fetchall() == [(7, "system"), (8, "alice")]
-        assert conn.execute("SELECT id, actor FROM notes").fetchall() == [(4, "system")]
-        assert conn.execute("SELECT COUNT(*) FROM events WHERE actor IS NULL").fetchone()[0] == 0
-    assert grades  # the job's grades are still read after the upgrade
 
 
 def _mcp(http, name, arguments):
