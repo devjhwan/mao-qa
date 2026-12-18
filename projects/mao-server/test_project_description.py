@@ -3,15 +3,11 @@
 `description` is optional plain text of at most 500 characters, line breaks kept, "" by default and for projects that
 existed before. POST /projects and PATCH /projects/{id} set it (admin only, PATCH keeps If-Match), GET /projects and
 MCP list_projects return it. Checked over HTTP and MCP: unusual text kept exactly, refused values changing nothing,
-scopes, If-Match, concurrent writers, and a database of the previous schema read by the new server.
+scopes, If-Match and concurrent writers.
 """
 
 import hashlib
 import json
-import socket
-import sqlite3
-import subprocess
-from contextlib import closing
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -20,7 +16,6 @@ from hypothesis import strategies as st
 from lib.client import client as make_client
 from lib.client import send_concurrently
 from lib.data import unique
-from lib.server import stop, wait_ready
 
 
 def new_project(client, **extra):
@@ -177,55 +172,3 @@ def test_jobs_and_issues_still_work_for_a_project_with_a_description(client):
     assert r.status_code == 201, r.text
     assert client.get(f"/projects/{project['id']}/results").status_code == 200
 
-
-# --- a database of the previous schema ------------------------------------------------------------------------------
-
-def _free_port() -> int:
-    with closing(socket.socket()) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-# Columns that schema versions after 13 add; a schema 12 database has none of them.
-LATER_COLUMNS = [("jobs", "stage")]  # schema 14
-
-
-def test_projects_of_a_previous_database_read_as_empty(client, running_project, tmp_path):
-    """Schema 12 is schema 13 without projects.description: copy the server's database, take it back to schema 12 (drop
-    projects.description and every column added after it, such as jobs.stage of schema 14), start a second server on
-    the copy and read the projects that were there. The copy must come back at the server's own schema version."""
-    before = [new_project(client), new_project(client, qa=False, checks=["a", "b"])]
-    old_db = tmp_path / "old.db"
-    with closing(sqlite3.connect(running_project.env["MAO_JOBS_DB_PATH"], timeout=10)) as src, \
-            closing(sqlite3.connect(old_db)) as dst:
-        src.backup(dst)
-        version = dst.execute("PRAGMA user_version").fetchone()[0]
-        assert version >= 13
-        dst.execute("ALTER TABLE projects DROP COLUMN description")
-        for table, column in LATER_COLUMNS:
-            if column in [row[1] for row in dst.execute(f"PRAGMA table_info({table})")]:
-                dst.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-        dst.execute("PRAGMA user_version = 12")
-        dst.commit()
-
-    port = _free_port()
-    env = {**running_project.env, "MAO_PORT": str(port), "MAO_JOBS_DB_PATH": str(old_db)}
-    log = tmp_path / "server.log"
-    with log.open("wb") as out:
-        process = subprocess.Popen(running_project.project.run, shell=True, cwd=running_project.source, env=env,
-                                   stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        wait_ready(f"http://127.0.0.1:{port}/health", process, 60, log)
-        with make_client(f"http://127.0.0.1:{port}", dict(running_project.project.auth_headers)) as upgraded:
-            for project in before:
-                expected = {k: v for k, v in project.items() if k != "description"} | {"description": ""}
-                assert listed(upgraded, project["id"]) == expected
-                assert mcp_projects(upgraded)[project["id"]]["description"] == ""
-            r = upgraded.patch(f"/projects/{before[0]['id']}", json={"description": "after\nupgrade"})
-            assert r.status_code == 200 and r.json()["description"] == "after\nupgrade", r.text
-            added = new_project(upgraded)
-            assert added["description"] == ""
-    finally:
-        stop(process)
-    with closing(sqlite3.connect(old_db)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == version

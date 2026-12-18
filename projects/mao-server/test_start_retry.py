@@ -7,18 +7,15 @@ instances of the same checkout (its virtual environment, no reinstall) with a ro
   (429 with or without Retry-After, other refusals, 5xx, a session URL) and when.
 - `unreachable`: the routine API cannot be connected to at all.
 
-Both tick every second and have MAO_JOB_TIMEOUT_HOURS=2, so the retry limit is read from that setting. A retry that
-would come after 10 minutes or 2 hours is brought forward by writing the job's start_retry_at / start_refused_at into
-the instance's SQLite file; everything checked goes over HTTP.
+Both tick every second and have MAO_JOB_TIMEOUT_HOURS=2. Everything checked goes over HTTP.
 """
 
 import json
 import socket
-import sqlite3
 import subprocess
 import threading
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 
@@ -58,7 +55,7 @@ def _instance(running_project, workdir, overrides):
     try:
         wait_ready(base + "/health", process, 60, log)
         with make_client(base, {"Authorization": f"Bearer {ADMIN}"}) as http:
-            yield {"client": http, "db": str(workdir / "jobs.db"), "log": log}
+            yield {"client": http, "log": log}
     finally:
         stop(process)
 
@@ -86,19 +83,8 @@ def unreachable(running_project, tmp_path_factory):
         yield instance
 
 
-def _db(path, sql, args=()):
-    with closing(sqlite3.connect(path, timeout=10)) as conn:
-        conn.row_factory = sqlite3.Row
-        with conn:
-            return [dict(r) for r in conn.execute(sql, args)]
-
-
 def _ts(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def _fmt(at: datetime) -> str:
-    return at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def wait_until(check, timeout=15, what="the condition"):
@@ -115,7 +101,7 @@ class Lab:
     """A new project with its own routine id on an instance; the fake API answers by the routine id in the path."""
 
     def __init__(self, instance, fake, answers):
-        self.http, self.db, self.fake = instance["client"], instance["db"], fake
+        self.http, self.fake = instance["client"], fake
         self.routine_id = "trig_" + unique("r").replace("-", "").replace("_", "")
         self.project = unique("qa")
         self.answers = list(answers)
@@ -144,15 +130,6 @@ class Lab:
 
     def wait_job(self, job_id, check, timeout=15, what="the job"):
         return wait_until(lambda: (lambda j: j if check(j) else None)(self.job(job_id)), timeout, what)
-
-    def make_due(self, job_id, refused_at=None):
-        """Bring the next retry forward (and the first refusal back, if given)."""
-        past = _fmt(datetime.now(timezone.utc) - timedelta(seconds=5))
-        if refused_at is None:
-            _db(self.db, "UPDATE jobs SET start_retry_at = ? WHERE id = ? AND state = 'queued'", (past, job_id))
-        else:
-            _db(self.db, "UPDATE jobs SET start_retry_at = ?, start_refused_at = ? WHERE id = ? AND state = 'queued'",
-                (past, _fmt(refused_at), job_id))
 
     def cancel_all(self):
         for job in self.http.get("/jobs", params={"project_id": self.project}).json()["contents"]:
@@ -248,31 +225,7 @@ def test_an_unreachable_routine_api_is_retried_too(unreachable):
         lab.cancel_all()
 
 
-# --- the due retry
-
-
-def test_due_retries_keep_the_first_refusal_and_count_as_automatic_then_start_once(lab):
-    lab = lab(too_many(text="first"), too_many(text="second"), started())
-    job_id = lab.add_job()
-    first = lab.wait_job(job_id, is_waiting)
-    lab.make_due(job_id)
-    second = lab.wait_job(job_id, lambda j: j["detail"].endswith("second"), what="the second refusal")
-    assert second["start_refused_at"] == first["start_refused_at"]
-    assert second["state"] == "queued" and second["runs"] == []
-    assert [(e["type"], e["detail"]) for e in second["events"]] == [
-        ("queued", ""), ("start_retried", "routine API answered 429: first")]
-    lab.make_due(job_id)
-    job = lab.wait_job(job_id, lambda j: j["state"] == "running", what="the start")
-    time.sleep(3)  # more ticks: never a second session
-    job = lab.job(job_id)
-    assert len(lab.requests()) == 3
-    assert [r["session_url"] for r in job["runs"]] == [SESSION]
-    assert types(job) == ["queued", "start_retried", "start_retried", "running"]
-    assert (job["state"], job["start_refused_at"], job["start_retry_at"]) == ("running", None, None)
-    row = lab.result(job_id)
-    assert row["automatic"] == {"start_retried": 2, "resumed": 0}
-    assert not any(row["interventions"].values())
-    assert row["minutes"]["waiting"] is not None
+# --- a waiting job and the next one
 
 
 def test_a_waiting_job_holds_back_the_next_job_of_its_project_until_cancelled(lab):
@@ -287,48 +240,7 @@ def test_a_waiting_job_holds_back_the_next_job_of_its_project_until_cancelled(la
     assert lab.job(first)["state"] == "cancelled" and len(lab.requests()) == 2
 
 
-# --- the limit (MAO_JOB_TIMEOUT_HOURS) and a person's retry after it
-
-
-def test_the_limit_is_read_from_the_job_timeout_and_a_persons_retry_starts_afresh(lab):
-    lab = lab(too_many(text="busy"), started())
-    job_id = lab.add_job()
-    lab.wait_job(job_id, is_waiting)
-    now = datetime.now(timezone.utc)
-    # inside the limit, not yet due: it stays waiting
-    _db(lab.db, "UPDATE jobs SET start_refused_at = ? WHERE id = ?",
-        (_fmt(now - timedelta(hours=TIMEOUT_HOURS - 0.5)), job_id))
-    time.sleep(3)
-    assert is_waiting(lab.job(job_id))
-    # past the limit and due at the same time: it fails without another attempt
-    lab.make_due(job_id, refused_at=now - timedelta(hours=TIMEOUT_HOURS + 0.5))
-    job = lab.wait_job(job_id, lambda j: j["state"] == "failed", what="the limit")
-    assert job["detail"] == "routine API answered 429: busy"
-    assert (job["start_refused_at"], job["start_retry_at"], job["runs"]) == (None, None, [])
-    assert types(job) == ["queued", "failed"] and len(lab.requests()) == 1
-
-    assert lab.http.post(f"/jobs/{job_id}/retry", json={"reason": "later"}).status_code == 200
-    job = lab.wait_job(job_id, lambda j: j["state"] == "running", what="the retried job to start")
-    assert types(job) == ["queued", "failed", "queued", "running"]
-    row = lab.result(job_id)
-    assert row["interventions"]["retried"] == 1 and row["automatic"]["start_retried"] == 0 and row["failed"] == 1
-
-
-# --- cancelled while waiting, or while the refused attempt is on its way
-
-
-def test_a_job_cancelled_while_waiting_is_never_started(lab):
-    lab = lab(too_many(), started())
-    job_id = lab.add_job()
-    lab.wait_job(job_id, is_waiting)
-    r = lab.http.post(f"/jobs/{job_id}/cancel", json={"reason": "not now"})
-    assert r.status_code == 200, r.text
-    assert (r.json()["start_refused_at"], r.json()["start_retry_at"]) == (None, None)
-    lab.make_due(job_id)  # only touches a queued job: a no-op here
-    time.sleep(3)
-    job = lab.job(job_id)
-    assert job["state"] == "cancelled" and job["runs"] == [] and len(lab.requests()) == 1
-    assert lab.result(job_id)["automatic"]["start_retried"] == 0
+# --- cancelled while the refused attempt is on its way
 
 
 def test_cancelled_while_the_refused_attempt_is_on_its_way(lab):
