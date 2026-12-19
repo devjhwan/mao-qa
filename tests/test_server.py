@@ -1,3 +1,4 @@
+import re
 import socket
 import subprocess
 import sys
@@ -67,7 +68,7 @@ def test_every_project_toml_loads(project_dir):
     project = load_project(project_dir)
     assert project.id == project_dir.name
     assert project.repo.count("/") == 1 and project.ready_path.startswith("/")
-    assert project.image == IMAGE
+    assert re.fullmatch(r"[a-z0-9./-]+:[\w.-]+", project.image)  # an image with a tag
 
 
 def test_load_project_reads_fields_and_auth_headers(tmp_path):
@@ -90,17 +91,24 @@ def test_load_project_reads_fields_and_auth_headers(tmp_path):
                               auth_headers={"Authorization": "Bearer t"})
 
 
-@pytest.mark.parametrize("openapi", ["", 'openapi_path = "/a"\nopenapi_command = "b"'])
-def test_load_project_needs_exactly_one_openapi_source(tmp_path, openapi):
-    directory = write_toml(tmp_path / "demo", f"""
-        repo = "o/demo"
-        image = "python:3.13-slim"
-        install = "true"
-        run = "true"
-        port = 9000
-        ready_path = "/health"
-    """ + openapi)
-    with pytest.raises(ProjectError, match="exactly one"):
+MINIMAL_TOML = """
+    repo = "o/demo"
+    image = "python:3.13-slim"
+    install = "true"
+    run = "true"
+    port = 9000
+    ready_path = "/health"
+"""
+
+
+def test_load_project_allows_no_openapi_source(tmp_path):
+    project = load_project(write_toml(tmp_path / "demo", MINIMAL_TOML))
+    assert project.openapi_path is None and project.openapi_command is None
+
+
+def test_load_project_refuses_both_openapi_sources(tmp_path):
+    directory = write_toml(tmp_path / "demo", MINIMAL_TOML + 'openapi_path = "/a"\nopenapi_command = "b"')
+    with pytest.raises(ProjectError, match="at most one"):
         load_project(directory)
 
 

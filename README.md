@@ -42,7 +42,7 @@ MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한
    run = "python -m lab"                           # 설치된 이미지의 새 컨테이너에서 [env]로 실행
    port = 18003                                    # 다른 프로젝트와 겹치지 않게. 컨테이너의 같은 포트를 공개
    ready_path = "/health"                          # 2xx로 답하면 준비됨
-   openapi_path = "/openapi.json"                  # 또는 문서를 출력하는 openapi_command
+   openapi_path = "/openapi.json"                  # 또는 문서를 출력하는 openapi_command. 문서가 없으면 둘 다 뺌
 
    [env]                                           # 설치·실행 환경 변수. 테스트 값만, 진짜 비밀은 넣지 않음
    LAB_ADMIN_TOKEN = "qa-lab-admin-token"
@@ -61,11 +61,14 @@ MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한
 
    명령은 이미지의 `PATH`, QA 환경의 `HOME`, `LANG`, `LC_ALL`, `TMPDIR`과 `[env]`만 받습니다. QA 환경의 다른
    변수(토큰, 프록시)는 넘어가지 않습니다. OpenAPI 문서를 내놓지 않는 프로젝트는 `openapi_path` 대신
-   `openapi_command`(문서 JSON을 표준 출력에 쓰는 명령, 실행 중인 컨테이너에서 실행)를 씁니다. 변수가 다른 인스턴스를
+   `openapi_command`(문서 JSON을 표준 출력에 쓰는 명령, 실행 중인 컨테이너에서 실행)를 씁니다. 훑을 API가 없는
+   프로젝트(예: `devjhwan-studio`)는 둘 다 쓰지 않고, 그러면 schema sweep(`test_api_schema.py`)도 없습니다. 둘 다
+   쓰면 `ProjectError`입니다. 변수가 다른 인스턴스를
    더 띄우는 테스트는 `lib.server.start`에 `running_project.installation`을 넘깁니다(다시 설치하지 않음).
 
    이미지를 가져오거나(pull) 설치하거나 띄우지 못하면 `ProjectError`이고, `qa-result.json`의 `setup_error`가 됩니다.
-2. `conftest.py`와 `test_api_schema.py`를 다른 프로젝트에서 그대로 복사합니다.
+2. pytest 테스트가 있으면 `conftest.py`를, OpenAPI 문서가 있으면 `test_api_schema.py`도 다른 프로젝트에서 그대로
+   복사합니다.
 3. `bash test.sh`로 수집되는지 보고, 프로젝트 checkout으로 직접 돌려 봅니다(Docker 필요).
 
    ```
@@ -92,6 +95,43 @@ test('첫 화면이 열린다', async ({ page }) => {
 - 화면마다 크기가 다르니 둘 다에서 통하게 씁니다. 한쪽만 볼 것은 `test.skip(testInfo.project.name === 'phone', ...)`처럼 건너뜁니다.
 - 모든 테스트의 끝 화면을 스크린샷으로 남기고, 실패한 테스트는 trace와 video도 남깁니다. 재시도는 없습니다.
 - 처음 한 번 `npm ci`와 `npx playwright install chromium`이 필요합니다.
+
+## devjhwan-studio
+
+개인 사이트(Astro, React, Cloudflare adapter)입니다. 스펙은 `/work` 화면만 봅니다. pytest 테스트와 OpenAPI 문서가
+없어서 qa.yml은 Playwright만 돌립니다.
+
+- **띄우기**: `node:22.23.5-slim`(저장소 `.nvmrc`의 버전)에서 `npm ci`로 설치하고, `astro build` 뒤
+  `astro preview`로 띄웁니다. preview는 Cloudflare adapter를 거쳐 빌드된 Worker를 workerd에서 돌리므로, 요청 때
+  그리는 상세 페이지(`/work/jobs/{id}` 등)도 배포된 것처럼 동작합니다. slim 이미지에는 CA 인증서가 없고 workerd는
+  그것 없이 시작하지 않아서, install이 Node의 루트 인증서를 `/etc/ssl/certs/ca-certificates.crt`에 씁니다.
+- **데이터**: 브라우저는 `/work`의 모든 데이터를 `/api/work/...`에서 읽습니다(사이트의 `src/lib/work/load.ts`).
+  스펙은 이 요청을 `page.route()`로 가로채 fixture로 답합니다. MAO 서버도 가짜 서버도 쓰지 않으므로 컨테이너의
+  relay(`/api/work`)에는 요청이 닿지 않습니다. 테스트가 주지 않은 `/api/work` 요청(경로와 query가 다른 것)과 콘솔
+  오류는 테스트를 실패시킵니다. fixture가 일부러 404·502로 답한 요청의 "Failed to load resource" 오류만 예외입니다.
+- **스펙**: 화면(페이지)마다, 그 화면이 보일 수 있는 fixture 상태마다 한 테스트입니다. 상태의 핵심 글이 보이는지와
+  가로 스크롤이 없는지(`scrollWidth <= clientWidth`)를 `phone`과 `desktop`에서 봅니다. 자세한 조작 테스트는 없습니다.
+
+| 파일 | 내용 |
+|---|---|
+| `fixtures/types.ts` | `/api/work`가 답하는 모양. 사이트의 `src/lib/work/board.ts`에서 복사(import하지 않음). 사이트가 바꾸면 같이 고침 |
+| `fixtures/build.ts` | 레코드를 만드는 작은 함수(`job`, `jobDetail`, `issue`, `issueDetail`, `run`, `event`, `revision`, `project`, `page`). 테스트가 상관하지 않는 필드를 채움. 시각은 고정(`at`) |
+| `fixtures/states.ts` | 상태별 데이터: 모든 job 상태(`JOBS`, 행의 label과 step 글 포함), issue, 프로젝트, 본문 버전, 긴 Markdown, 공백 없는 제목 |
+| `fixtures/api.ts` | 화면마다 보내는 요청과 답(`boardRoutes`, `jobListRoutes`, `issueListRoutes`, `jobRoutes`, `issueRoutes`, `revisionRoutes`, `projectRoutes`), 모두 실패시키는 `failing`. 사이트의 loader를 따름 |
+| `fixtures/screen.ts` | `test`(fixture `work`: `work.answer(routes)`)와 `expectScreen(page, path, texts)` |
+| `*.spec.ts` | `/work`(overview), `/work/jobs`와 job 상세(jobs), `/work/issues`·issue 상세·본문 버전(issues), `/work/projects`와 프로젝트 상세(projects) |
+
+상태 더하기:
+
+1. 데이터를 `fixtures/states.ts`에 `build.ts`의 함수로 만듭니다. 새 job 상태는 `JOBS`에 label과 step 글을 함께
+   넣으면 `/work/jobs/{id}` 테스트가 저절로 생깁니다.
+2. 화면이 보내는 요청은 `fixtures/api.ts`의 그 화면 함수로 만듭니다. 사이트의 loader가 요청을 바꾸면(경로, query,
+   page size) 그 함수를 고칩니다. 모르는 요청은 실패 메시지(`unexpected /api/work requests`)에 그대로 나옵니다.
+3. 그 화면의 스펙에 테스트를 더합니다: `work.answer(...)` 뒤 `expectScreen(page, path, [그 상태의 핵심 글])`.
+
+```
+QA_PROJECT_SOURCE=/path/to/devjhwan-studio python -m lib.serve projects/devjhwan-studio -- npx playwright test
+```
 
 ## qa.yml
 
