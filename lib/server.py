@@ -57,8 +57,8 @@ def load_project(directory: str | Path) -> Project:
         data = tomllib.load(f)
     auth = data.pop("auth", {})
     project = Project(id=directory.name, auth_headers=auth.get("headers", {}), **data)
-    if (project.openapi_path is None) == (project.openapi_command is None):
-        raise ProjectError(f"{directory}/project.toml: set exactly one of openapi_path and openapi_command")
+    if project.openapi_path is not None and project.openapi_command is not None:
+        raise ProjectError(f"{directory}/project.toml: set at most one of openapi_path and openapi_command")
     return project
 
 
