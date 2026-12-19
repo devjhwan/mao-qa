@@ -6,7 +6,7 @@ from lib.server import Project
 
 
 def test_auth_headers_are_a_copy_of_the_project_headers():
-    project = Project(id="p", repo="o/p", install="", run="", port=1, ready_path="/", openapi_path="/o",
+    project = Project(id="p", repo="o/p", image="i", install="", run="", port=1, ready_path="/", openapi_path="/o",
                       auth_headers={"Authorization": "Bearer t"})
     headers = auth_headers(project)
     headers["X"] = "1"

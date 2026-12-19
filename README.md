@@ -1,7 +1,9 @@
 # mao-qa
 
 MAO 프로젝트 모두가 함께 쓰는 외부 QA 저장소입니다. QA 세션은 회귀·통합·보안 테스트를 프로젝트 저장소가 아니라
-여기에 둡니다. 테스트는 프로젝트를 서버로 띄우고 **HTTP 요청으로만** 확인합니다. 프로젝트 코드를 import하지 않습니다.
+여기에 둡니다. 테스트는 프로젝트를 자기 Docker 컨테이너에서 서버로 띄우고, 컨테이너 밖에서 **HTTP 요청으로만**
+확인합니다. 프로젝트 코드를 import하지 않습니다. 테스트는 두 종류입니다. pytest 테스트(`test_*.py`)와 브라우저로
+화면을 보는 Playwright Test 스펙(TypeScript, `*.spec.ts`)이고, 한 프로젝트가 둘 다 가질 수 있습니다.
 
 MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한 프로젝트의 한 커밋을 검사합니다.
 
@@ -11,14 +13,19 @@ MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한
 |---|---|
 | `pyproject.toml` | QA 의존성(pytest, httpx, hypothesis, schemathesis, 버전 고정)과 한도(`[tool.mao-qa]`) |
 | `conftest.py` | 모든 프로젝트에 공통인 설정과 fixture(`project`, `server`, `client`, `anonymous_client`) |
-| `lib/server.py` | `project.toml`을 읽고, QA 환경과 다른 가상 환경에 프로젝트를 설치하고, 띄우고, 준비될 때까지 기다리고, 끝나면 멈춤 |
+| `lib/server.py` | `project.toml`을 읽고, `image`의 컨테이너에 프로젝트를 한 번 설치하고(결과는 로컬 이미지로 둠), 그 이미지의 컨테이너로 띄우고, 준비될 때까지 기다리고, 끝나면 컨테이너와 이미지를 지움 |
 | `lib/client.py` | httpx 도우미: 기본 URL 클라이언트, 프로젝트의 인증 헤더, 여러 요청 동시에 보내기 |
 | `lib/data.py` | 테스트 데이터: 겹치지 않는 이름, 특이한 입력(빈 값, 아주 긴 값, 특이한 유니코드)의 hypothesis 전략 |
-| `lib/result.py` | qa.yml이 올리는 `qa-result.json` 만들기 |
+| `lib/result.py` | qa.yml이 올리는 `qa-result.json` 만들기, pytest와 Playwright 결과 합치기 |
+| `lib/serve.py` | pytest 없이 프로젝트를 띄우고 그 컨테이너에 명령(Playwright)을 실행. `QA_PROJECT`, `QA_BASE_URL`을 넘김 |
 | `lib/openapi.py` | 실행 중인 서버의 OpenAPI 문서에 있는 모든 동작을 schemathesis로 훑기. 지금은 서버 오류(5xx)만 실패 |
-| `projects/<프로젝트 id>/` | `project.toml`, `conftest.py`, 테스트 |
-| `tests/` | `lib/`의 단위 테스트 |
-| `test.sh` | 이 저장소의 `test` 검사: `lib/` 단위 테스트와 모든 프로젝트 테스트의 수집(`--collect-only`). 프로젝트를 띄우지 않음 |
+| `projects/<프로젝트 id>/` | `project.toml`, `conftest.py`, pytest 테스트, Playwright 스펙(`**/*.spec.ts`) |
+| `package.json`, `package-lock.json` | TypeScript 의존성(`@playwright/test`, `typescript`, `@types/node`, 버전 고정) |
+| `playwright.config.ts` | Playwright 설정: 프로젝트 `phone`(390×844, 모바일, 터치)과 `desktop`(1280×800), 보고서, 스크린샷·trace·video |
+| `tsconfig.json` | 타입 검사 설정(`tsc`만 쓰고 파일을 만들지 않음) |
+| `shared/` | 모든 프로젝트의 스펙이 함께 쓰는 TypeScript 코드. 지금은 결과 reporter(`reporter.ts`)와 그 단위 테스트 |
+| `tests/` | `lib/`의 단위 테스트(Docker와 `python:3.13-slim` 이미지를 씀) |
+| `test.sh` | 이 저장소의 `test` 검사(아래 개발). 프로젝트를 띄우지 않음 |
 | `.github/workflows/qa.yml` | 한 프로젝트의 한 커밋에 QA 테스트 실행 |
 
 한도는 작게 시작합니다. hypothesis는 기본 프로필 `mao-qa`에서 테스트마다 예제 25개, schemathesis는 동작마다 예제
@@ -30,29 +37,61 @@ MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한
 
    ```toml
    repo = "devjhwan/mao-lab"                       # owner/name
-   install = "python -m pip install -q ."          # 프로젝트 checkout에서 프로젝트 전용 가상 환경으로 실행
-   run = "python -m lab"                           # 같은 가상 환경, 아래 [env]로 실행
-   port = 18003                                    # 다른 프로젝트와 겹치지 않게
+   image = "python:3.13-slim"                      # 프로젝트가 도는 컨테이너의 이미지
+   install = "python -m pip install -q ."          # 컨테이너의 프로젝트 checkout(/project)에서 [env]로 한 번 실행
+   run = "python -m lab"                           # 설치된 이미지의 새 컨테이너에서 [env]로 실행
+   port = 18003                                    # 다른 프로젝트와 겹치지 않게. 컨테이너의 같은 포트를 공개
    ready_path = "/health"                          # 2xx로 답하면 준비됨
    openapi_path = "/openapi.json"                  # 또는 문서를 출력하는 openapi_command
 
-   [env]                                           # 실행 환경 변수. 테스트 값만, 진짜 비밀은 넣지 않음
+   [env]                                           # 설치·실행 환경 변수. 테스트 값만, 진짜 비밀은 넣지 않음
    LAB_ADMIN_TOKEN = "qa-lab-admin-token"
+   LAB_HOST = "0.0.0.0"                            # 컨테이너의 모든 인터페이스. 127.0.0.1이면 밖에서 닿지 않음
    LAB_DB_PATH = "{tmp}/lab.db"                    # {port}, {tmp}(실행마다 빈 디렉터리)를 채움
 
    [auth.headers]                                  # 테스트가 보낼 인증 헤더
    Authorization = "Bearer qa-lab-admin-token"
    ```
 
-   프로젝트는 `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`과 `[env]`만 받습니다. QA 환경의 다른 변수(토큰, 프록시)는
-   넘어가지 않습니다. OpenAPI 문서를 내놓지 않는 프로젝트는 `openapi_path` 대신 `openapi_command`(문서 JSON을 표준
-   출력에 쓰는 명령, 프로젝트 가상 환경과 `[env]`로 실행)를 씁니다.
+   프로젝트는 컨테이너에서 돕니다. 프로젝트 checkout은 `/project`에 연결되고 명령은 거기서 실행됩니다. `install`은
+   QA 실행마다 한 번 돌고, 그 결과를 로컬 이미지로 두어 프로젝트의 모든 인스턴스가 그 이미지의 컨테이너로 뜹니다.
+   `{tmp}`는 컨테이너의 `/qa-tmp`이고 인스턴스마다 빈 디렉터리입니다. 포트는 러너의 `127.0.0.1:<port>`에만
+   공개되므로, 프로젝트는 컨테이너 안에서 `127.0.0.1`이 아니라 `0.0.0.0`에 bind해야 합니다. 컨테이너와 이미지는
+   실패해도 끝에 지웁니다.
+
+   명령은 이미지의 `PATH`, QA 환경의 `HOME`, `LANG`, `LC_ALL`, `TMPDIR`과 `[env]`만 받습니다. QA 환경의 다른
+   변수(토큰, 프록시)는 넘어가지 않습니다. OpenAPI 문서를 내놓지 않는 프로젝트는 `openapi_path` 대신
+   `openapi_command`(문서 JSON을 표준 출력에 쓰는 명령, 실행 중인 컨테이너에서 실행)를 씁니다. 변수가 다른 인스턴스를
+   더 띄우는 테스트는 `lib.server.start`에 `running_project.installation`을 넘깁니다(다시 설치하지 않음).
+
+   이미지를 가져오거나(pull) 설치하거나 띄우지 못하면 `ProjectError`이고, `qa-result.json`의 `setup_error`가 됩니다.
 2. `conftest.py`와 `test_api_schema.py`를 다른 프로젝트에서 그대로 복사합니다.
-3. `bash test.sh`로 수집되는지 보고, 프로젝트 checkout으로 직접 돌려 봅니다.
+3. `bash test.sh`로 수집되는지 보고, 프로젝트 checkout으로 직접 돌려 봅니다(Docker 필요).
 
    ```
    QA_PROJECT_SOURCE=/path/to/mao-lab pytest projects/mao-lab
+   QA_PROJECT_SOURCE=/path/to/mao-lab python -m lib.serve projects/mao-lab -- npx playwright test
    ```
+
+## Playwright 스펙 쓰기
+
+스펙은 `projects/<프로젝트 id>/` 아래의 `*.spec.ts`입니다. 한 프로젝트의 QA 실행은 그 프로젝트의 스펙만 돌리고,
+모든 스펙은 `phone`과 `desktop` 두 Playwright 프로젝트에서 한 번씩 돕니다. 여러 프로젝트가 함께 쓰는 코드는
+`shared/`에 두고 상대 경로로 import합니다.
+
+```ts
+import { expect, test } from '@playwright/test';
+
+test('첫 화면이 열린다', async ({ page }) => {
+  await page.goto('/');                       // baseURL은 띄운 컨테이너(QA_BASE_URL)
+  await expect(page.getByRole('heading')).toBeVisible();
+});
+```
+
+- `baseURL`은 `lib/serve.py`가 띄운 컨테이너의 주소입니다(`QA_BASE_URL`). 경로만 씁니다.
+- 화면마다 크기가 다르니 둘 다에서 통하게 씁니다. 한쪽만 볼 것은 `test.skip(testInfo.project.name === 'phone', ...)`처럼 건너뜁니다.
+- 모든 테스트의 끝 화면을 스크린샷으로 남기고, 실패한 테스트는 trace와 video도 남깁니다. 재시도는 없습니다.
+- 처음 한 번 `npm ci`와 `npx playwright install chromium`이 필요합니다.
 
 ## qa.yml
 
@@ -61,11 +100,19 @@ MAO 서버가 `workflow_dispatch`로 시작합니다. 입력은 `project`(프로
 
 1. 이 저장소를 시작된 ref로 checkout합니다.
 2. 프로젝트 저장소는 입력이 아니라 `projects/<project>/project.toml`의 `repo`에서 읽고, 그 저장소를 `sha`로 checkout합니다.
-3. QA 의존성을 설치하고 `pytest projects/<project>`를 실행합니다.
+3. QA 의존성을 설치합니다.
+4. 프로젝트에 `test_*.py`가 있으면 `pytest projects/<project>`를 실행합니다(결과 조각 `pytest`).
+5. 프로젝트에 `*.spec.ts`가 있으면, pytest가 실패했어도, Node와 Playwright의 chromium을 설치하고
+   `python -m lib.serve projects/<project> -- npx playwright test`를 실행합니다(결과 조각 `playwright`). 프로젝트를
+   pytest와 따로 한 번 더 띄웁니다.
+6. 조각을 합쳐 `qa-result.json`을 씁니다(`python -m lib.result --part pytest=... --part playwright=...`).
 
-테스트가 하나라도 실패하거나 프로젝트를 설치·실행하지 못하면 실행이 실패합니다. 제한 시간은 20분, 권한은 읽기만입니다.
+`qa-result.json`의 `passed`가 `false`면 실행이 실패합니다. 테스트가 하나라도 실패하거나 프로젝트를 설치·실행하지
+못하면 그렇습니다. 제한 시간은 20분, 권한은 읽기만입니다.
 
 실행마다, 실패해도, 결과를 artifact `qa-result`(파일 하나 `qa-result.json`)로 올립니다. MAO 서버는 이 파일을 읽습니다.
+Playwright가 돈 실행은 Playwright의 HTML 보고서를 artifact `qa-report`로도 올립니다. 테스트마다 스크린샷이 있고,
+실패한 테스트에는 trace와 video가 있습니다. 내려받아 `npx playwright show-report <폴더>`로 엽니다.
 
 ```json
 {"project": "mao-server", "sha": "<검사한 커밋>", "passed": false,
@@ -74,10 +121,17 @@ MAO 서버가 `workflow_dispatch`로 시작합니다. 입력은 `project`(프로
  "setup_error": null}
 ```
 
-- 보통은 pytest가 `--qa-result`로 씁니다(`lib/result.py`, `conftest.py`). 세는 방법은 pytest의 요약과 같습니다.
-- 프로젝트를 설치·실행하지 못했으면(`ProjectError`) `setup_error`에 이유를 적고, 개수는 모두 0, `failures`는 비웁니다.
-- pytest까지 가지 못한 실행(잘못된 입력, checkout 실패, QA 의존성 설치 실패)은 qa.yml이 `python -m lib.result`로
-  `setup_error`만 적은 파일을 씁니다.
+- 조각은 같은 형식에서 `project`와 `sha`를 뺀 것입니다. pytest 조각은 pytest가 `--qa-result`로 씁니다
+  (`lib/result.py`, `conftest.py`). 세는 방법은 pytest의 요약과 같습니다.
+- Playwright 조각은 `shared/reporter.ts`가 씁니다(`QA_PLAYWRIGHT_RESULT`). 테스트는 Playwright 프로젝트마다 한 번
+  셉니다(통과, 실패, 건너뜀). 테스트 밖의 오류(읽히지 않는 스펙 등)는 `errors`입니다. 실패의 `test`는 스펙 파일과
+  제목 경로입니다. 예: `projects/mao-lab/home.spec.ts › phone › 메뉴 › 열린다`.
+- 합칠 때 개수는 더하고 `failures`는 이어 붙입니다. `passed`는 모든 조각이 통과했을 때만 `true`입니다.
+- 프로젝트 이미지를 가져오거나 설치·실행하지 못했으면(`ProjectError`) `setup_error`에 이유를 적고, 개수는 모두 0,
+  `failures`는 비웁니다. Playwright 쪽은 `lib/serve.py`가 이 조각을 씁니다. 쓰여야 할 조각이 없으면(예: Node 설치
+  실패) 그것도 `setup_error`가 됩니다. 여러 조각의 `setup_error`는 줄바꿈으로 잇습니다.
+- 테스트까지 가지 못한 실행(잘못된 입력, checkout 실패, QA 의존성 설치 실패, 테스트가 없는 프로젝트)은 qa.yml이
+  `python -m lib.result --setup-error`로 `setup_error`만 적은 파일을 씁니다.
 - `passed`는 실패도 오류도 없고 `setup_error`가 `null`일 때만 `true`입니다.
 
 ## 규칙
@@ -92,5 +146,10 @@ MAO 서버가 `workflow_dispatch`로 시작합니다. 입력은 `project`(프로
 
 ```
 pip install .
-bash test.sh
+bash test.sh      # Docker와 Node가 필요함
 ```
+
+`test.sh`는 CI가 모든 pull request에 돌리는 `test` 검사입니다. 프로젝트를 띄우지 않고 브라우저도 쓰지 않습니다.
+
+1. Python: `lib/` 단위 테스트(`tests/`), 모든 프로젝트 pytest 테스트의 수집(`--collect-only`)
+2. TypeScript: `npm ci`, 타입 검사(`tsc`), `shared/` 단위 테스트(`-c shared/unit.config.ts`), 모든 스펙의 목록(`--list`)

@@ -1,10 +1,12 @@
-import sys
+import subprocess
 import textwrap
+import uuid
+from pathlib import Path
 
 import pytest
 
 from lib.openapi import openapi_document
-from lib.server import Project, ProjectError, RunningProject
+from lib.server import CONTAINER_SOURCE, Installation, Project, ProjectError, RunningProject
 
 DOC = {
     "openapi": "3.0.3",
@@ -19,10 +21,23 @@ DOC = {
 }
 
 
-def running(base_url: str, **fields) -> RunningProject:
-    project = Project(id="fake", repo="o/fake", install="", run="", port=1, ready_path="/",
+IMAGE = "python:3.13-slim"
+
+
+def running(base_url: str, container: str = "unused", **fields) -> RunningProject:
+    project = Project(id="fake", repo="o/fake", image=IMAGE, install="", run="", port=1, ready_path="/",
                       auth_headers={"Authorization": "Bearer qa"}, **fields)
-    return RunningProject(project, base_url, {"PATH": "/usr/bin:/bin"}, __import__("pathlib").Path("."))
+    return RunningProject(project, base_url, container, Installation(IMAGE, Path(".")), Path("server.log"))
+
+
+@pytest.fixture
+def container():
+    """A running container of the image with a project directory, for openapi_command."""
+    name = f"mao-qa-test-{uuid.uuid4().hex[:12]}"
+    subprocess.run(["docker", "run", "-d", "--name", name, "--init", "-w", CONTAINER_SOURCE, IMAGE,
+                    "sleep", "infinity"], check=True, capture_output=True)
+    yield name
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
 
 def test_document_from_openapi_path_sends_the_auth_header(fake_http):
@@ -37,14 +52,14 @@ def test_document_path_that_does_not_answer_200_is_an_error(fake_http):
         openapi_document(running(url, openapi_path="/openapi.json"))
 
 
-def test_document_from_openapi_command():
-    command = f"{sys.executable} -c 'import json; print(json.dumps({{\"openapi\": \"3.0.3\"}}))'"
-    assert openapi_document(running("http://unused", openapi_command=command)) == {"openapi": "3.0.3"}
+def test_document_from_openapi_command_runs_in_the_container(container):
+    command = "python -c 'import json; print(json.dumps({\"openapi\": \"3.0.3\"}))'"
+    assert openapi_document(running("http://unused", container, openapi_command=command)) == {"openapi": "3.0.3"}
 
 
-def test_failing_openapi_command_is_an_error():
+def test_failing_openapi_command_is_an_error(container):
     with pytest.raises(ProjectError, match="exit code 4"):
-        openapi_document(running("http://unused", openapi_command="exit 4"))
+        openapi_document(running("http://unused", container, openapi_command="exit 4"))
 
 
 def sweep(pytester, url):
@@ -53,13 +68,13 @@ def sweep(pytester, url):
         import pytest
         from pathlib import Path
         from lib.openapi import openapi_schema
-        from lib.server import Project, RunningProject
+        from lib.server import Installation, Project, RunningProject
 
         @pytest.fixture
         def running_project():
-            project = Project(id="fake", repo="o/fake", install="", run="", port=1, ready_path="/",
+            project = Project(id="fake", repo="o/fake", image="i", install="", run="", port=1, ready_path="/",
                               openapi_path="/openapi.json", auth_headers={{"Authorization": "Bearer qa"}})
-            return RunningProject(project, {url!r}, {{}}, Path("."))
+            return RunningProject(project, {url!r}, "unused", Installation("i", Path(".")), Path("server.log"))
     """))
     pytester.makepyfile(test_sweep="from lib.openapi import test_api_schema  # noqa: F401")
     return pytester.runpytest_inprocess("-p", "no:cacheprovider")
