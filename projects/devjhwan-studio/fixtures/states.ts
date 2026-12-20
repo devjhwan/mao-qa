@@ -1,6 +1,6 @@
 /** The data of the states the specs show: jobs in every state, issues, projects, revisions and long text. */
 
-import { at, event, issue, issueDetail, job, jobDetail, jobOf, project, revision, run } from './build';
+import { at, event, issue, issueDetail, job, jobDetail, jobOf, project, revision, run, weeklyStats } from './build';
 import type { Issue, Job, JobDetail, JobEvent } from './types';
 
 export const STUDIO = project({
@@ -10,6 +10,9 @@ export const STUDIO = project({
 });
 export const LAB = project({ id: 'mao-lab', description: 'A small API for trying MAO.' });
 export const PROJECTS = [STUDIO, LAB];
+
+/** devjhwan-studio's last 12 weeks, for its project page's Jobs chart. */
+export const STUDIO_STATS = weeklyStats(STUDIO.id, [0, 2, 5, 1, 0, 3, 8, 4, 2, 6, 1, 3]);
 
 /** A title of 300 characters without a space, which the layout must wrap rather than scroll. */
 export const NO_SPACES = 'Unbroken' + 'x'.repeat(292);

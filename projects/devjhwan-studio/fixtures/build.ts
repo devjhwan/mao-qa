@@ -1,6 +1,6 @@
 /** Small builders of MAO records: each fills the fields a test does not care about. */
 
-import type { Issue, IssueDetail, Job, JobDetail, JobEvent, Page, Project, Revision, RevisionSummary, Run } from './types';
+import type { Bucket, Issue, IssueDetail, Job, JobDetail, JobEvent, Page, Project, Revision, RevisionSummary, Run, Stats, Usage } from './types';
 
 /** A fixed time `minutes` before 2026-12-18 12:00 UTC, so every run shows the same data. */
 export const at = (minutes = 0) => new Date(Date.UTC(2026, 11, 18, 12) - minutes * 60_000).toISOString();
@@ -113,4 +113,19 @@ export function page<T>(items: T[], size: number, page = 1): Page<T> {
     total_length: items.length,
     total_pages: Math.ceil(items.length / size),
   };
+}
+
+const usage = (cost_usd: number): Usage => ({
+  input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, cost_usd,
+});
+
+/** A project's last 12 weeks (GET /stats?unit=week), oldest first; `registered[i]` jobs registered in week i, half released. */
+export function weeklyStats(projectId: string, registered: number[]): Stats {
+  const buckets: Bucket[] = registered.map((count, i) => ({
+    start: new Date(Date.UTC(2026, 8, 28) + i * 7 * 86_400_000).toISOString().slice(0, 10),
+    jobs: { registered: count, released: Math.floor(count / 2) },
+    minutes: { waiting: count * 5, working: count * 20, attacking: count * 5, total: count * 30 },
+    usage: { implement: usage(count * 0.5), qa: usage(count * 0.25) },
+  }));
+  return { unit: 'week', project_id: projectId, buckets };
 }

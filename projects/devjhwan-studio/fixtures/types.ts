@@ -1,5 +1,5 @@
 /**
- * The shapes /api/work answers with, as devjhwan-studio reads them (its src/lib/work/board.ts and load.ts).
+ * The shapes /api/work answers with, as devjhwan-studio reads them (its src/lib/work/board.ts, load.ts and stats.ts).
  * Copied, not imported: QA never imports the project's code. Keep them in step with the site's types.
  */
 
@@ -99,4 +99,26 @@ export interface Page<T> {
   content_length: number;
   total_length: number;
   total_pages: number;
+}
+
+export interface Usage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_write_tokens: number;
+  cache_read_tokens: number;
+  cost_usd: number;
+}
+
+/** One day, week or month of GET /stats; `start` is its first day, YYYY-MM-DD. */
+export interface Bucket {
+  start: string;
+  jobs: { registered: number; released: number };
+  minutes: { waiting: number; working: number; attacking: number; total: number };
+  usage: { implement: Usage; qa: Usage };
+}
+
+export interface Stats {
+  unit: 'day' | 'week' | 'month';
+  project_id: string | null;
+  buckets: Bucket[];
 }

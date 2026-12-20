@@ -114,9 +114,9 @@ test('첫 화면이 열린다', async ({ page }) => {
 
 | 파일 | 내용 |
 |---|---|
-| `fixtures/types.ts` | `/api/work`가 답하는 모양. 사이트의 `src/lib/work/board.ts`에서 복사(import하지 않음). 사이트가 바꾸면 같이 고침 |
-| `fixtures/build.ts` | 레코드를 만드는 작은 함수(`job`, `jobDetail`, `issue`, `issueDetail`, `run`, `event`, `revision`, `project`, `page`). 테스트가 상관하지 않는 필드를 채움. 시각은 고정(`at`) |
-| `fixtures/states.ts` | 상태별 데이터: 모든 job 상태(`JOBS`, 행의 label과 step 글 포함), issue, 프로젝트, 본문 버전, 긴 Markdown, 공백 없는 제목 |
+| `fixtures/types.ts` | `/api/work`가 답하는 모양. 사이트의 `src/lib/work/board.ts`와 `stats.ts`에서 복사(import하지 않음). 사이트가 바꾸면 같이 고침 |
+| `fixtures/build.ts` | 레코드를 만드는 작은 함수(`job`, `jobDetail`, `issue`, `issueDetail`, `run`, `event`, `revision`, `project`, `page`, `weeklyStats`). 테스트가 상관하지 않는 필드를 채움. 시각은 고정(`at`) |
+| `fixtures/states.ts` | 상태별 데이터: 모든 job 상태(`JOBS`, 행의 label과 step 글 포함), issue, 프로젝트, 프로젝트의 12주 stats, 본문 버전, 긴 Markdown, 공백 없는 제목 |
 | `fixtures/api.ts` | 화면마다 보내는 요청과 답(`boardRoutes`, `jobListRoutes`, `issueListRoutes`, `jobRoutes`, `issueRoutes`, `revisionRoutes`, `projectRoutes`), 모두 실패시키는 `failing`. 사이트의 loader를 따름 |
 | `fixtures/screen.ts` | `test`(fixture `work`: `work.answer(routes)`)와 `expectScreen(page, path, texts)` |
 | `*.spec.ts` | `/work`(overview), `/work/jobs`와 job 상세(jobs), `/work/issues`·issue 상세·본문 버전(issues), `/work/projects`와 프로젝트 상세(projects) |

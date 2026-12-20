@@ -4,7 +4,7 @@
  */
 
 import { page, summaryOf } from './build';
-import type { Issue, IssueDetail, Job, JobDetail, Project, Revision } from './types';
+import type { Issue, IssueDetail, Job, JobDetail, Project, Revision, Stats } from './types';
 
 /** A JSON answer, or a failure: 404 (MAO has no such item) or 502 (the relay could not reach MAO). */
 export type Reply = { status: 200; body: unknown } | { status: 404 | 502 };
@@ -92,9 +92,10 @@ export function revisionRoutes(id: number, revisions: Revision[], rev: number): 
 
 /**
  * /work/projects/{id}: the projects, every project's jobs in the active states, and the project's staged jobs,
- * open issues and newest released and cancelled jobs. `jobs` and `issues` are the project's.
+ * open issues, newest released and cancelled jobs and its last 12 weeks of stats (a 502 when `stats` is null).
+ * `jobs` and `issues` are the project's.
  */
-export const projectRoutes = (id: string, projects: Project[], jobs: Job[], issues: Issue[]): Routes => ({
+export const projectRoutes = (id: string, projects: Project[], jobs: Job[], issues: Issue[], stats: Stats | null): Routes => ({
   [key('projects')]: ok(projects),
   ...Object.assign({}, ...ACTIVE_STATES.map((state) => listed('jobs', { state }, inState(jobs, state)))),
   ...listed('jobs', { state: 'staged', project_id: id }, inState(jobs, 'staged')),
@@ -105,4 +106,5 @@ export const projectRoutes = (id: string, projects: Project[], jobs: Job[], issu
       listed('jobs', { state, project_id: id }, inState(jobs, state), FINISHED_COUNT),
     ),
   ),
+  [key('stats', { unit: 'week', project_id: id })]: stats ? ok(stats) : { status: 502 },
 });
