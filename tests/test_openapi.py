@@ -52,6 +52,11 @@ def test_document_path_that_does_not_answer_200_is_an_error(fake_http):
         openapi_document(running(url, openapi_path="/openapi.json"))
 
 
+def test_project_without_a_document_source_is_an_error():
+    with pytest.raises(ProjectError, match="no OpenAPI document"):
+        openapi_document(running("http://unused"))
+
+
 def test_document_from_openapi_command_runs_in_the_container(container):
     command = "python -c 'import json; print(json.dumps({\"openapi\": \"3.0.3\"}))'"
     assert openapi_document(running("http://unused", container, openapi_command=command)) == {"openapi": "3.0.3"}

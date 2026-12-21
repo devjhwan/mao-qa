@@ -28,6 +28,8 @@ CONFIG = SchemathesisConfig.from_dict({
 def openapi_document(running: RunningProject) -> dict:
     """The OpenAPI document served at openapi_path, or printed by openapi_command when the project serves none."""
     project = running.project
+    if project.openapi_path is None and project.openapi_command is None:
+        raise ProjectError(f"{project.id} has no OpenAPI document: project.toml sets neither openapi_path nor openapi_command")
     if project.openapi_path is not None:
         with client(running.base_url, auth_headers(project)) as http:
             r = http.get(project.openapi_path)
