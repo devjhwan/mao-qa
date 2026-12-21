@@ -88,6 +88,21 @@ test.describe('order', () => {
     expect(await shownIds(page)).toEqual(MIXED_ORDER);
   });
 
+  test('project page: a dependency released in the project is met, one it does not load is not', async ({ page, work }) => {
+    // The project page also loads the project's latest released jobs, so job 60 counts as met there; job 72 is
+    // staged on another project, which a project page never loads.
+    const jobs: Job[] = [
+      job({ id: 70, state: 'queued', depends: [72] }),
+      job({ id: 71, state: 'queued', depends: [60] }),
+      job({ id: 60, state: 'released', stage: 'done', release_pr: 30 }),
+      job({ id: 65, state: 'running' }),
+    ];
+    work.answer(projectRoutes(STUDIO.id, PROJECTS, jobs, [], STUDIO_STATS));
+    await page.goto(`/work/projects/${STUDIO.id}`);
+    await expect(activeSection(page).getByText('job #70').first()).toBeAttached();
+    expect(await shownIds(page)).toEqual([65, 71, 70]);
+  });
+
   test('a refresh with newer updated times does not reorder the jobs', async ({ page, work }) => {
     work.answer(boardRoutes(MIXED, [], PROJECTS));
     await page.goto('/work');
