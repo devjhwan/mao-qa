@@ -7,10 +7,11 @@ import { COULD_NOT_REFRESH, expectScreen, test } from './fixtures/screen';
 
 const ALL = Object.values(JOBS).map(({ job }) => jobOf(job));
 
-test('every active job state, a release and open issues', async ({ page, work }) => {
+test('every active job state, a release and open issues', async ({ page, work, isMobile }) => {
   work.answer(boardRoutes(ALL, OPEN_ISSUES, PROJECTS));
   await expectScreen(page, '/work', [
-    ...ACTIVE.flatMap((state) => [JOBS[state].job.title, JOBS[state].step]),
+    // Phone cards (job 79) show the pipeline with step names instead of a row's step text.
+    ...ACTIVE.flatMap((state) => (isMobile ? [JOBS[state].job.title] : [JOBS[state].job.title, JOBS[state].step])),
     JOBS.needsPerson.job.detail,
     'Release PR #31',
     JOBS.staged.job.title,
