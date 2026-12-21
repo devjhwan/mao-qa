@@ -112,6 +112,34 @@ def test_load_project_refuses_both_openapi_sources(tmp_path):
         load_project(directory)
 
 
+def test_load_project_reads_extra_instances(tmp_path):
+    project = load_project(write_toml(tmp_path / "demo", MINIMAL_TOML + """
+    [env]
+    TOKEN = "t"
+    MODE = "normal"
+    [instances.demo]
+    port = 9001
+    [instances.demo.env]
+    MODE = "demo"
+    [instances.plain]
+    port = 9002
+    """))
+    base = replace(project, instances={})
+    assert (base.port, base.env) == (9000, {"TOKEN": "t", "MODE": "normal"})
+    assert project.instances == {"demo": replace(base, port=9001, env={"TOKEN": "t", "MODE": "demo"}),
+                                 "plain": replace(base, port=9002)}
+
+
+@pytest.mark.parametrize("instance, message", [
+    ("[instances.my-demo]\nport = 9001", "instance name 'my-demo'"),
+    ("[instances.demo.env]\nMODE = 'demo'", "takes port"),
+    ("[instances.demo]\nport = 9001\nrun = 'other'", "takes port"),
+])
+def test_load_project_refuses_a_wrong_instance(tmp_path, instance, message):
+    with pytest.raises(ProjectError, match=message):
+        load_project(write_toml(tmp_path / "demo", textwrap.dedent(MINIMAL_TOML) + instance))
+
+
 def test_source_dir_needs_an_existing_directory(monkeypatch, tmp_path):
     monkeypatch.delenv("QA_PROJECT_SOURCE", raising=False)
     with pytest.raises(ProjectError, match="QA_PROJECT_SOURCE"):

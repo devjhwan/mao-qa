@@ -45,9 +45,10 @@ test.describe('/work/projects/{id}', () => {
     await expectScreen(page, path, ['Nothing to release', 'No active jobs', 'No open issues', 'No finished jobs']);
   });
 
-  test('more active jobs than a card shows', async ({ page, work }) => {
+  test('more active jobs than a card shows', async ({ page, work, isMobile }) => {
     work.answer(projectRoutes(STUDIO.id, PROJECTS, manyJobs(15), [], STUDIO_STATS));
-    await expectScreen(page, path, ['Running job 200', 'Show more']);
+    // On phones Active jobs are swipe cards without the card fold (job 78), so there is no Show more.
+    await expectScreen(page, path, isMobile ? ['Running job 200', 'Running job 214'] : ['Running job 200', 'Show more']);
   });
 
   test('stats unavailable (502)', async ({ page, work }) => {

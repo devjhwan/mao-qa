@@ -19,7 +19,7 @@ MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한
 | `lib/client.py` | httpx 도우미: 기본 URL 클라이언트, 프로젝트의 인증 헤더, 여러 요청 동시에 보내기 |
 | `lib/data.py` | 테스트 데이터: 겹치지 않는 이름, 특이한 입력(빈 값, 아주 긴 값, 특이한 유니코드)의 hypothesis 전략 |
 | `lib/result.py` | qa.yml이 올리는 `qa-result.json` 만들기, pytest·Playwright·Schemathesis 결과 합치기 |
-| `lib/serve.py` | pytest 없이 프로젝트를 띄우고 그 컨테이너에 명령(Playwright, OpenAPI sweep)을 실행. `QA_PROJECT`, `QA_BASE_URL`, `QA_CONTAINER`를 넘김 |
+| `lib/serve.py` | pytest 없이 프로젝트를 띄우고 그 컨테이너에 명령(Playwright, OpenAPI sweep)을 실행. `QA_PROJECT`, `QA_BASE_URL`, `QA_CONTAINER`와 추가 인스턴스마다 `QA_BASE_URL_<이름>`을 넘김 |
 | `lib/sweep.py` | OpenAPI sweep: 실행 중인 프로젝트의 OpenAPI 문서를 파일로 받아 Schemathesis CLI(`uvx schemathesis@<버전> run`)로 모든 동작을 훑고, JUnit XML 보고서를 결과 조각 `schemathesis`로 바꿈. 지금은 서버 오류(5xx)만 실패 |
 | `projects/<프로젝트 id>/` | `project.toml`, `conftest.py`, pytest 테스트, Playwright 스펙(`**/*.spec.ts`) |
 | `package.json`, `package-lock.json` | TypeScript 의존성(`@playwright/test`, `typescript`, `@types/node`, 버전 고정) |
@@ -54,6 +54,12 @@ Schemathesis CLI의 버전은 qa.yml의 `uvx schemathesis@<버전>`에 고정합
 
    [auth.headers]                                  # 테스트가 보낼 인증 헤더
    Authorization = "Bearer qa-lab-admin-token"
+
+   [instances.demo]                                # 선택: 같은 설치로 옆에 하나 더 띄울 인스턴스. 이름은 소문자, 숫자, _
+   port = 18013                                    # 필수. 다른 포트와 겹치지 않게
+
+   [instances.demo.env]                            # [env]에 덮어쓸 변수
+   LAB_DEMO = "1"
    ```
 
    프로젝트는 컨테이너에서 돕니다. 프로젝트 checkout은 `/project`에 연결되고 명령은 거기서 실행됩니다. `install`은
@@ -66,7 +72,11 @@ Schemathesis CLI의 버전은 qa.yml의 `uvx schemathesis@<버전>`에 고정합
    변수(토큰, 프록시)는 넘어가지 않습니다. OpenAPI 문서를 내놓지 않는 프로젝트는 `openapi_path` 대신
    `openapi_command`(문서 JSON을 표준 출력에 쓰는 명령, 실행 중인 컨테이너에서 실행)를 씁니다. 둘 중 하나가 있으면
    qa.yml이 OpenAPI sweep을 돌립니다. 훑을 API가 없는 프로젝트(예: `devjhwan-studio`)는 둘 다 쓰지 않고, 그러면
-   sweep도 없습니다. 둘 다 쓰면 `ProjectError`입니다. 변수가 다른 인스턴스를 더 띄우는 테스트는 `lib.server.start`에 `running_project.installation`을 넘깁니다(다시 설치하지 않음).
+   sweep도 없습니다. 둘 다 쓰면 `ProjectError`입니다.
+
+   변수가 다른 인스턴스가 필요한 스펙은 `[instances.<이름>]`에 선언합니다. `lib/serve.py`가 기본 인스턴스 옆에
+   띄우고(다시 설치하지 않음) 주소를 `QA_BASE_URL_<이름>`(대문자, 예: `QA_BASE_URL_DEMO`)으로 넘깁니다. pytest
+   테스트는 `lib.server.start`에 `running_project.installation`을 넘겨 띄웁니다.
 
    이미지를 가져오거나(pull) 설치하거나 띄우지 못하면 `ProjectError`이고, `qa-result.json`의 `setup_error`가 됩니다.
 2. pytest 테스트가 있으면 `conftest.py`를 다른 프로젝트에서 그대로 복사합니다.
@@ -124,7 +134,7 @@ test('첫 화면이 열린다', async ({ page }) => {
 | `fixtures/states.ts` | 상태별 데이터: 모든 job 상태(`JOBS`, 행의 label과 step 글 포함), issue, 프로젝트, 프로젝트의 12주 stats, 본문 버전, 긴 Markdown, 공백 없는 제목 |
 | `fixtures/api.ts` | 화면마다 보내는 요청과 답(`boardRoutes`, `jobListRoutes`, `issueListRoutes`, `jobRoutes`, `issueRoutes`, `revisionRoutes`, `projectRoutes`), 모두 실패시키는 `failing`. 사이트의 loader를 따름 |
 | `fixtures/screen.ts` | `test`(fixture `work`: `work.answer(routes)`)와 `expectScreen(page, path, texts)` |
-| `*.spec.ts` | `/work`(overview), `/work/jobs`와 job 상세(jobs), `/work/issues`·issue 상세·본문 버전(issues), `/work/projects`와 프로젝트 상세(projects) |
+| `*.spec.ts` | `/work`(overview), `/work/jobs`와 job 상세(jobs), `/work/issues`·issue 상세·본문 버전(issues), `/work/projects`와 프로젝트 상세(projects), Active jobs의 순서·휴대폰 카드·새로 고침 때 스크롤 위치(active-jobs) |
 
 상태 더하기:
 
@@ -137,6 +147,18 @@ test('첫 화면이 열린다', async ({ page }) => {
 ```
 QA_PROJECT_SOURCE=/path/to/devjhwan-studio python -m lib.serve projects/devjhwan-studio -- npx playwright test
 ```
+
+## mao-server
+
+MAO 서버(FastAPI)입니다. 화면이 없어서 스펙은 브라우저 대신 Playwright의 `request`로 REST API와 MCP(`/mcp`)를
+부릅니다. `projects/mao-server/api.ts`가 그 도우미이고, 관리자 토큰은 `project.toml`의 `[auth.headers]`에서 읽습니다.
+GitHub와 루틴이 필요한 상태(PR, QA 검사)는 만들 수 없으니 그 동작은 프로젝트의 단위 테스트에 맡깁니다.
+
+## mao-booking
+
+자원 예약 API(FastAPI)입니다. 화면이 없어서 스펙은 `projects/mao-booking/api.ts`로 HTTP API만 부르고, `desktop`에서
+한 번만 돕니다(`apiOnly`). 인스턴스는 둘입니다: 기본 인스턴스와 데모 모드(`BOOKING_DEMO=1`)인 `demo`. 인스턴스마다
+데이터베이스와 테스트 시계가 하나라서, 기본 인스턴스를 쓰는 테스트는 lock `MAIN_INSTANCE`를 잡습니다.
 
 ## qa.yml
 
