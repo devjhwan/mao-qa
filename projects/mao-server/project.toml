@@ -21,5 +21,10 @@ MAO_POLL_SECONDS = "3600"
 HTTP_PROXY = "http://127.0.0.1:9"
 HTTPS_PROXY = "http://127.0.0.1:9"
 
+# A second instance for etag.spec.ts: the lists of the whole server (/jobs, /stats, ...) must not change under it
+# while other specs run at the same time.
+[instances.quiet]
+port = 18012
+
 [auth.headers]
 Authorization = "Bearer qa-mao-server-admin-token-0123456789"

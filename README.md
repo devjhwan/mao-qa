@@ -152,6 +152,9 @@ QA_PROJECT_SOURCE=/path/to/devjhwan-studio python -m lib.serve projects/devjhwan
 
 MAO 서버(FastAPI)입니다. 화면이 없어서 스펙은 브라우저 대신 Playwright의 `request`로 REST API와 MCP(`/mcp`)를
 부릅니다. `projects/mao-server/api.ts`가 그 도우미이고, 관리자 토큰은 `project.toml`의 `[auth.headers]`에서 읽습니다.
+JavaScript 숫자가 정확히 담지 못하는 정수(2^53보다 큰 id)는 bigint로 쓰고 `exactJson`으로 보냅니다. 스펙들은 기본
+인스턴스를 동시에 쓰므로 자기 프로젝트의 데이터만 봅니다. 서버 전체의 목록이 그대로여야 하는 테스트는 인스턴스
+`quiet`에서 lock을 잡고 돕니다(`etag.spec.ts`).
 GitHub와 루틴이 필요한 상태(PR, QA 검사)는 만들 수 없으니 그 동작은 프로젝트의 단위 테스트에 맡깁니다.
 
 ## mao-booking
