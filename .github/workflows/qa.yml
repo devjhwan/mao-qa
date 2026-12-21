@@ -1,5 +1,6 @@
 # QA tests of one commit of one MAO project. Started by the MAO server (workflow_dispatch).
-# Runs pytest if the project has Python tests and Playwright if it has specs, and merges both results.
+# Runs pytest if the project has Python tests, Playwright if it has specs, and the Schemathesis CLI if it has an
+# OpenAPI document, and merges the results.
 # Every run, also a failed one, uploads the artifact qa-result with qa-result.json (lib/result.py),
 # and qa-report with Playwright's HTML report when Playwright made one.
 name: QA
@@ -70,6 +71,9 @@ jobs:
           has() { [ -n "$(find "projects/$PROJECT" -name "$1" -print -quit)" ] && echo true || echo false; }
           echo "pytest=$(has 'test_*.py')" >> "$GITHUB_OUTPUT"
           echo "playwright=$(has '*.spec.ts')" >> "$GITHUB_OUTPUT"
+          python -c 'import sys, tomllib; p = tomllib.load(open(sys.argv[1], "rb"))
+          print("schemathesis=" + str("openapi_path" in p or "openapi_command" in p).lower())' \
+            "projects/$PROJECT/project.toml" >> "$GITHUB_OUTPUT"
 
       - name: Run the pytest tests
         if: steps.kinds.outputs.pytest == 'true'
@@ -103,6 +107,24 @@ jobs:
           QA_PLAYWRIGHT_RESULT: ${{ env.PARTS }}/playwright.json
         run: python -m lib.serve "projects/$PROJECT" --setup-error-out "$QA_PLAYWRIGHT_RESULT" -- npx playwright test
 
+      # The OpenAPI sweep (lib/sweep.py) with the pinned Schemathesis CLI, also when an earlier test step failed.
+      # It starts the project again, as the Playwright step does.
+      - uses: astral-sh/setup-uv@v6
+        if: ${{ !cancelled() && steps.kinds.outputs.schemathesis == 'true' }}
+        with:
+          version: "0.11.32"
+
+      - name: Run the Schemathesis OpenAPI sweep
+        if: ${{ !cancelled() && steps.kinds.outputs.schemathesis == 'true' }}
+        working-directory: qa
+        env:
+          QA_PROJECT_SOURCE: ${{ github.workspace }}/project
+          PART: ${{ env.PARTS }}/schemathesis.json
+        run: >
+          python -m lib.serve "projects/$PROJECT" --setup-error-out "$PART"
+          -- python -m lib.sweep "projects/$PROJECT" --out "$PART"
+          -- uvx schemathesis@4.35.3 run
+
       # Merges the parts into qa-result.json; when the run stopped before any test ran, writes only the reason.
       - name: Write qa-result.json
         if: always()
@@ -113,10 +135,12 @@ jobs:
           DEPS: ${{ steps.deps.outcome }}
           HAS_PYTEST: ${{ steps.kinds.outputs.pytest }}
           HAS_PLAYWRIGHT: ${{ steps.kinds.outputs.playwright }}
+          HAS_SCHEMATHESIS: ${{ steps.kinds.outputs.schemathesis }}
         run: |
           parts=()
           [ "$HAS_PYTEST" = true ] && parts+=(--part "pytest=$PARTS/pytest.json")
           [ "$HAS_PLAYWRIGHT" = true ] && parts+=(--part "playwright=$PARTS/playwright.json")
+          [ "$HAS_SCHEMATHESIS" = true ] && parts+=(--part "schemathesis=$PARTS/schemathesis.json")
           if [ "$INPUTS" != success ]; then reason="invalid input: project '$PROJECT' or sha '$SHA'"
           elif [ "$CHECKOUT" != success ]; then reason="could not check out the project at $SHA"
           elif [ "$DEPS" != success ]; then reason="could not install the QA dependencies"

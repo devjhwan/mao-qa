@@ -9,8 +9,8 @@ from tests.test_server import APP, IMAGE, free_port, write_toml
 PROBE = """
 import json, os, sys, httpx
 url = os.environ["QA_BASE_URL"]
-json.dump({"project": os.environ["QA_PROJECT"], "url": url, "ready": httpx.get(url + "/ready").status_code},
-          open(sys.argv[1], "w"))
+json.dump({"project": os.environ["QA_PROJECT"], "url": url, "ready": httpx.get(url + "/ready").status_code,
+           "container": os.environ["QA_CONTAINER"].startswith("mao-qa-fake-")}, open(sys.argv[1], "w"))
 sys.exit(3)
 """
 
@@ -34,7 +34,8 @@ def test_runs_the_command_against_the_started_project(tmp_path, monkeypatch):
     monkeypatch.setenv("QA_PROJECT_SOURCE", str(source))
     seen = tmp_path / "seen.json"
     assert main([str(project_dir), "--", sys.executable, "-c", PROBE, str(seen)]) == 3
-    assert json.loads(seen.read_text()) == {"project": "fake", "url": f"http://127.0.0.1:{port}", "ready": 200}
+    assert json.loads(seen.read_text()) == {"project": "fake", "url": f"http://127.0.0.1:{port}", "ready": 200,
+                                               "container": True}
 
 
 def test_writes_a_setup_error_when_the_project_cannot_start(tmp_path, monkeypatch, capsys):

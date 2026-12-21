@@ -9,7 +9,6 @@ from hypothesis import HealthCheck, settings
 
 from lib import LIMITS, result
 from lib.client import auth_headers, client as make_client
-from lib.openapi import openapi_schema  # noqa: F401  (fixture for lib.openapi.test_api_schema)
 from lib.server import ProjectError
 
 # The default profile. The same commit always gets the same examples, so a verdict can be
