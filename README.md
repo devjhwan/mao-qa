@@ -124,7 +124,7 @@ test('첫 화면이 열린다', async ({ page }) => {
 | `fixtures/states.ts` | 상태별 데이터: 모든 job 상태(`JOBS`, 행의 label과 step 글 포함), issue, 프로젝트, 프로젝트의 12주 stats, 본문 버전, 긴 Markdown, 공백 없는 제목 |
 | `fixtures/api.ts` | 화면마다 보내는 요청과 답(`boardRoutes`, `jobListRoutes`, `issueListRoutes`, `jobRoutes`, `issueRoutes`, `revisionRoutes`, `projectRoutes`), 모두 실패시키는 `failing`. 사이트의 loader를 따름 |
 | `fixtures/screen.ts` | `test`(fixture `work`: `work.answer(routes)`)와 `expectScreen(page, path, texts)` |
-| `*.spec.ts` | `/work`(overview), `/work/jobs`와 job 상세(jobs), `/work/issues`·issue 상세·본문 버전(issues), `/work/projects`와 프로젝트 상세(projects) |
+| `*.spec.ts` | `/work`(overview), `/work/jobs`와 job 상세(jobs), `/work/issues`·issue 상세·본문 버전(issues), `/work/projects`와 프로젝트 상세(projects), Active jobs의 순서·휴대폰 카드·새로 고침 때 스크롤 위치(active-jobs) |
 
 상태 더하기:
 
@@ -137,6 +137,12 @@ test('첫 화면이 열린다', async ({ page }) => {
 ```
 QA_PROJECT_SOURCE=/path/to/devjhwan-studio python -m lib.serve projects/devjhwan-studio -- npx playwright test
 ```
+
+## mao-server
+
+MAO 서버(FastAPI)입니다. 화면이 없어서 스펙은 브라우저 대신 Playwright의 `request`로 REST API와 MCP(`/mcp`)를
+부릅니다. `projects/mao-server/api.ts`가 그 도우미이고, 관리자 토큰은 `project.toml`의 `[auth.headers]`에서 읽습니다.
+GitHub와 루틴이 필요한 상태(PR, QA 검사)는 만들 수 없으니 그 동작은 프로젝트의 단위 테스트에 맡깁니다.
 
 ## qa.yml
 

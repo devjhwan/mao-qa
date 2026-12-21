@@ -14,6 +14,8 @@ export interface Job {
   issue_id: number | null;
   stage: 'implement' | 'ci' | 'qa' | 'merge' | 'release' | 'done';
   updated_at: string;
+  /** Jobs that must be staged or released before this one starts. GET /jobs lists it too; the fixtures leave it out unless a test sets it. */
+  depends?: number[];
 }
 
 export interface Issue {
