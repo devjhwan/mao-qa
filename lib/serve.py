@@ -1,11 +1,12 @@
-"""Start a project as the pytest fixture does, and run a command against it (the Playwright run, the OpenAPI sweep).
+"""Start a project and run a command against it (the Playwright run, the OpenAPI sweep).
 
     python -m lib.serve projects/<id> [--setup-error-out PATH] -- <command> ...
 
 The command runs in the repository root with QA_PROJECT (the project id), QA_BASE_URL (the started container's
 address) and QA_CONTAINER (its name) added to its environment; its exit code is returned. The extra instances
 project.toml declares ([instances.<name>]) are started next to it, and their addresses are passed as
-QA_BASE_URL_<NAME>. When the project cannot be pulled, installed or started, the reason is printed and, with --setup-error-out, written there as a qa-result part (lib/result.py).
+QA_BASE_URL_<NAME>. When the project cannot be pulled, installed or started, the reason is printed and, with
+--setup-error-out, written there as a qa-result part (lib/result.py).
 """
 
 import argparse

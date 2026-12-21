@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { MESSAGE_LIMIT } from './reporter';
+import { MESSAGE_LIMIT } from './result';
 
 const ROOT = join(__dirname, '..');
 

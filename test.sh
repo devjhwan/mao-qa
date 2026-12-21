@@ -5,8 +5,7 @@
 # It never starts a project: that is qa.yml's job.
 set -euo pipefail
 cd "$(dirname "$0")"
-python -m pip install -q .
-python -m pytest -q tests
+python -m unittest discover -s tests -t .
 npm ci --no-audit --no-fund
 npx tsc -p .
 npx playwright test -c shared/unit.config.ts

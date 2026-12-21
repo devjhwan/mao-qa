@@ -7,19 +7,18 @@ published port. The install command runs once in a container of that image; the 
 kept as a local image, and every instance of the project is a container of that image.
 """
 
+import http.client
 import os
 import re
 import subprocess
 import time
 import tomllib
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-
-import httpx
-import pytest
+from urllib.parse import urlsplit
 
 from lib import LIMITS
 
@@ -83,16 +82,9 @@ class Installation:
 
 @dataclass(frozen=True)
 class RunningProject:
-    project: Project
     base_url: str
     container: str
     installation: Installation
-    log: Path
-
-    def run(self, command: str, timeout: float = 60) -> subprocess.CompletedProcess:
-        """Run a shell command in the project's container, in its checkout with its run variables."""
-        return subprocess.run(["docker", "exec", "-w", CONTAINER_SOURCE, self.container, "sh", "-c", command],
-                              capture_output=True, text=True, timeout=timeout)
 
 
 def _tail(text: str, lines: int = 40) -> str:
@@ -161,26 +153,38 @@ def installed(project: Project, source: Path) -> Iterator[Installation]:
         _docker("rmi", "-f", image)
 
 
+def get(url: str, headers: Mapping[str, str] | None = None, timeout: float = 10) -> tuple[int, bytes]:
+    """GET an address of the project: the status and the body. The project runs on this machine, so the request
+    never uses the proxy settings of the environment, and a redirect is an answer, not followed."""
+    parts = urlsplit(url)
+    connection = http.client.HTTPConnection(parts.netloc, timeout=timeout)
+    try:
+        connection.request("GET", parts._replace(scheme="", netloc="").geturl(), headers=dict(headers or {}))
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
 def wait_ready(url: str, process: subprocess.Popen, timeout: float, log: Path) -> None:
     """Poll `url` until it answers 2xx. Fail if the process exits or the timeout passes."""
     deadline = time.monotonic() + timeout
     last = "no answer"
-    with httpx.Client(timeout=2, trust_env=False) as http:
-        while True:
-            if process.poll() is not None:
-                raise ProjectError(f"the project exited with code {process.returncode} before {url} answered\n"
-                                   + _tail(log.read_text(errors="replace")))
-            try:
-                status = http.get(url).status_code
-                if 200 <= status < 300:
-                    return
-                last = f"HTTP {status}"
-            except httpx.HTTPError as exc:
-                last = repr(exc)
-            if time.monotonic() >= deadline:
-                raise ProjectError(f"{url} did not answer 2xx within {timeout} s (last: {last})\n"
-                                   + _tail(log.read_text(errors="replace")))
-            time.sleep(0.2)
+    while True:
+        if process.poll() is not None:
+            raise ProjectError(f"the project exited with code {process.returncode} before {url} answered\n"
+                               + _tail(log.read_text(errors="replace")))
+        try:
+            status, _ = get(url, timeout=2)
+            if 200 <= status < 300:
+                return
+            last = f"HTTP {status}"
+        except (OSError, http.client.HTTPException) as exc:
+            last = repr(exc)
+        if time.monotonic() >= deadline:
+            raise ProjectError(f"{url} did not answer 2xx within {timeout} s (last: {last})\n"
+                               + _tail(log.read_text(errors="replace")))
+        time.sleep(0.2)
 
 
 @contextmanager
@@ -203,7 +207,7 @@ def start(project: Project, installation: Installation, workdir: Path,
     base_url = f"http://127.0.0.1:{project.port}"
     try:
         wait_ready(base_url + project.ready_path, process, ready_timeout, log)
-        yield RunningProject(project, base_url, container, installation, log)
+        yield RunningProject(base_url, container, installation)
     finally:
         _docker("stop", "-t", str(STOP_SECONDS), container, timeout=STOP_SECONDS + 30)
         _docker("rm", "-f", container)
@@ -223,14 +227,3 @@ def source_dir() -> Path:
     if not value or not Path(value).is_dir():
         raise ProjectError(f"set {SOURCE_VARIABLE} to the checkout of the project under test (got {value!r})")
     return Path(value).resolve()
-
-
-def project_fixture(project: Project):
-    """The session fixture `running_project` for a project's conftest.py."""
-
-    @pytest.fixture(scope="session")
-    def running_project(tmp_path_factory) -> Iterator[RunningProject]:
-        with run_project(project, source_dir(), tmp_path_factory.mktemp(project.id)) as running:
-            yield running
-
-    return running_project

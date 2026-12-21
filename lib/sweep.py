@@ -20,8 +20,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from lib import LIMITS, result
-from lib.client import auth_headers, client
-from lib.server import CONTAINER_SOURCE, Project, ProjectError, load_project
+from lib.server import CONTAINER_SOURCE, Project, ProjectError, get, load_project
 
 # Only the fuzzing phase, so --max-examples bounds the requests per operation. Valid and invalid data; the same
 # commit always gets the same requests, so a verdict can be reproduced.
@@ -38,11 +37,10 @@ def openapi_document(project: Project, base_url: str, container: str) -> str:
     if project.openapi_path is None and project.openapi_command is None:
         raise ProjectError(f"{project.id} has no OpenAPI document: project.toml sets neither openapi_path nor openapi_command")
     if project.openapi_path is not None:
-        with client(base_url, auth_headers(project)) as http:
-            r = http.get(project.openapi_path)
-        if r.status_code != 200:
-            raise ProjectError(f"{project.openapi_path} answered {r.status_code}")
-        return r.text
+        status, body = get(base_url + project.openapi_path, project.auth_headers)
+        if status != 200:
+            raise ProjectError(f"{project.openapi_path} answered {status}")
+        return body.decode("utf-8")
     done = subprocess.run(["docker", "exec", "-w", CONTAINER_SOURCE, container, "sh", "-c", project.openapi_command],
                           capture_output=True, text=True, timeout=60)
     if done.returncode != 0:
@@ -52,7 +50,7 @@ def openapi_document(project: Project, base_url: str, container: str) -> str:
 
 def command(cli: list[str], document: Path, base_url: str, project: Project, junit: Path) -> list[str]:
     """The CLI command line: the document, the running project, its auth headers, the settings and the report."""
-    headers = [arg for name, value in auth_headers(project).items() for arg in ("--header", f"{name}: {value}")]
+    headers = [arg for name, value in project.auth_headers.items() for arg in ("--header", f"{name}: {value}")]
     return [*cli, str(document), "--url", base_url, *headers, *OPTIONS,
             "--report", "junit", "--report-junit-path", str(junit)]
 
