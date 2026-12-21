@@ -1,10 +1,10 @@
-"""Start a project as the pytest fixture does, and run a command against it (the Playwright run).
+"""Start a project as the pytest fixture does, and run a command against it (the Playwright run, the OpenAPI sweep).
 
     python -m lib.serve projects/<id> [--setup-error-out PATH] -- <command> ...
 
-The command runs in the repository root with QA_PROJECT (the project id) and QA_BASE_URL (the started
-container) added to its environment; its exit code is returned. When the project cannot be pulled, installed
-or started, the reason is printed and, with --setup-error-out, written there as a qa-result part (lib/result.py).
+The command runs in the repository root with QA_PROJECT (the project id), QA_BASE_URL (the started container's
+address) and QA_CONTAINER (its name) added to its environment; its exit code is returned. When the project
+cannot be pulled, installed or started, the reason is printed and, with --setup-error-out, written there as a qa-result part (lib/result.py).
 """
 
 import argparse
@@ -29,7 +29,8 @@ def main(argv: list[str] | None = None) -> int:
         # Containers write into the instance's {tmp} as root, so the runner may not be able to remove it.
         with tempfile.TemporaryDirectory(prefix="mao-qa-", ignore_cleanup_errors=True) as workdir, \
                 run_project(project, source_dir(), Path(workdir)) as running:
-            env = os.environ | {"QA_PROJECT": project.id, "QA_BASE_URL": running.base_url}
+            env = os.environ | {"QA_PROJECT": project.id, "QA_BASE_URL": running.base_url,
+                                "QA_CONTAINER": running.container}
             return subprocess.run(args.command, cwd=ROOT, env=env).returncode
     except (ProjectError, OSError) as exc:
         print(f"lib.serve: {exc}", file=sys.stderr)

@@ -11,7 +11,6 @@ dependencies = [
     "pytest==9.2.0",
     "httpx==0.29.0",
     "hypothesis==6.173.2",
-    "schemathesis==4.35.3",
 ]
 
 # Installs only the dependencies; lib/ is imported from the checkout (pythonpath below).
@@ -28,6 +27,6 @@ testpaths = ["tests"]
 # Limits read by conftest.py and lib/. Start small; raise them when the suites are stable.
 [tool.mao-qa]
 hypothesis-max-examples = 25   # the default Hypothesis profile
-schemathesis-max-examples = 10 # per operation in the OpenAPI sweep
+schemathesis-max-examples = 10 # per operation in the OpenAPI sweep (lib/sweep.py)
 install-timeout = 600          # seconds for a project's install command
 ready-timeout = 60             # seconds for a started project to answer its ready URL

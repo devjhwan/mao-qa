@@ -1,9 +1,9 @@
 """qa-result.json: the outcome of one QA run, read by the MAO server.
 
-A QA run has a part per kind of test: pytest (`pytest --qa-result PATH`, conftest.py) and Playwright
-(shared/reporter.ts, or lib/serve.py when the project cannot start). A part has the qa-result.json keys
-passed, counts, failures and setup_error. qa.yml merges the parts with
-`python -m lib.result --out PATH --project ID --sha SHA --part pytest=PATH --part playwright=PATH`.
+A QA run has a part per kind of test: pytest (`pytest --qa-result PATH`, conftest.py), Playwright
+(shared/reporter.ts) and the OpenAPI sweep `schemathesis` (lib/sweep.py); lib/serve.py writes the part when the
+project cannot start. A part has the qa-result.json keys passed, counts, failures and setup_error. qa.yml merges
+the parts with `python -m lib.result --out PATH --project ID --sha SHA --part pytest=PATH --part playwright=PATH ...`.
 When the run stopped before any part could be written, it calls `... --setup-error REASON` instead.
 Standard library only, so that fallback works even when the QA dependencies did not install.
 """
