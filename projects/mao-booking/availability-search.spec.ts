@@ -6,7 +6,7 @@
  * The clock is fixed at Tuesday 2026-12-01 10:07 unless a test moves it.
  */
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import { addResource, apiOnly, book, client, fresh, json, patchSettings, setNow } from './api';
+import { addResource, apiOnly, book, client, fresh, json, MAIN_INSTANCE, patchSettings, setNow } from './api';
 
 apiOnly();
 
@@ -37,7 +37,7 @@ async function oneDay(id: string, date: string): Promise<any> {
   return json(await api.get(`/resources/${id}/availability`, { params: { date } }), 200);
 }
 
-test.describe('GET /availability', () => {
+test.describe('GET /availability', { lock: MAIN_INSTANCE }, () => {
   test('a room is free unless a booking or a closure overlaps the span; touching ends do not overlap', async () => {
     for (const id of ['booked', 'closed', 'idle']) await addResource(api, id, id);
     await json(await book(api, 'booked', '2026-12-02T09:00', '2026-12-02T10:00'), 201);
@@ -169,7 +169,7 @@ test.describe('GET /availability', () => {
   });
 });
 
-test.describe('the name filter q', () => {
+test.describe('the name filter q', { lock: MAIN_INSTANCE }, () => {
   test.beforeEach(async () => {
     for (const [id, name] of [['r1', 'Room A'], ['r2', 'Board ROOM'], ['r3', 'Ärger Hall'], ['r4', 'Focus booth'],
       ['r5', '100% Quiet'], ['r6', 'Mushroom_lab']]) {
@@ -211,7 +211,7 @@ test.describe('the name filter q', () => {
   });
 });
 
-test.describe('GET /resources/{id}/availability?from=&to=', () => {
+test.describe('GET /resources/{id}/availability?from=&to=', { lock: MAIN_INSTANCE }, () => {
   test.beforeEach(async () => { await addResource(api, 'room', 'Room'); });
 
   test('every date in order, each exactly as ?date= gives it: holiday, closures, bookings, now and the window', async () => {
@@ -295,7 +295,7 @@ test.describe('GET /resources/{id}/availability?from=&to=', () => {
   });
 });
 
-test.describe('OpenAPI description', () => {
+test.describe('OpenAPI description', { lock: MAIN_INSTANCE }, () => {
   /** Whether the operation declares the query parameter, or at least names it in its description. */
   async function documents(path: string, name: string): Promise<boolean> {
     const doc = await json(await anonymous.get('/openapi.json'), 200);

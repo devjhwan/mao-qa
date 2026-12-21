@@ -8,13 +8,14 @@ kept as a local image, and every instance of the project is a container of that 
 """
 
 import os
+import re
 import subprocess
 import time
 import tomllib
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import httpx
@@ -48,6 +49,8 @@ class Project:
     openapi_command: str | None = None
     env: dict[str, str] = field(default_factory=dict)
     auth_headers: dict[str, str] = field(default_factory=dict)
+    # Extra instances of the same install ([instances.<name>]), each with its own port and [env] overrides.
+    instances: dict[str, "Project"] = field(default_factory=dict)
 
 
 def load_project(directory: str | Path) -> Project:
@@ -56,10 +59,19 @@ def load_project(directory: str | Path) -> Project:
     with (directory / "project.toml").open("rb") as f:
         data = tomllib.load(f)
     auth = data.pop("auth", {})
+    instances = data.pop("instances", {})
     project = Project(id=directory.name, auth_headers=auth.get("headers", {}), **data)
     if project.openapi_path is not None and project.openapi_command is not None:
         raise ProjectError(f"{directory}/project.toml: set at most one of openapi_path and openapi_command")
-    return project
+    for name, settings in instances.items():
+        # The name becomes part of a variable name (QA_BASE_URL_<NAME>, lib/serve.py).
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+            raise ProjectError(f"{directory}/project.toml: instance name {name!r} must be lower-case letters, digits and _")
+        if "port" not in settings or settings.keys() - {"port", "env"}:
+            raise ProjectError(f"{directory}/project.toml: [instances.{name}] takes port (required) and env")
+    return replace(project, instances={
+        name: replace(project, port=settings["port"], env=project.env | settings.get("env", {}))
+        for name, settings in instances.items()})
 
 
 @dataclass(frozen=True)

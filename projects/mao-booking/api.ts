@@ -2,8 +2,9 @@
  * HTTP helpers for mao-booking's Playwright specs. The project is an API with no screens: specs call it with
  * Playwright's request context. The admin token and user id are the ones project.toml gives the tests.
  *
- * The server keeps one database and one test clock, so a spec that resets them must not run beside another: specs
- * here run only in the desktop project (`apiOnly`); a file's tests run one after another (fullyParallel is off).
+ * An instance keeps one database and one test clock, so tests that change them must not run beside each other: specs
+ * here run only in the desktop project (`apiOnly`), a file's tests run one after another (fullyParallel is off), and
+ * tests of the main instance, which several files use, hold the lock `MAIN_INSTANCE`.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,10 +14,16 @@ const toml = readFileSync(join(__dirname, 'project.toml'), 'utf8');
 export const ADMIN_TOKEN = /^Authorization\s*=\s*"Bearer ([^"]+)"/m.exec(toml)![1];
 export const USER_ID = /^X-User-Id\s*=\s*"([^"]+)"/m.exec(toml)![1];
 
-/** A request context with the admin token and the user id, or with no headers at all. */
-export function client(auth = true): Promise<APIRequestContext> {
+/** The Playwright test lock of the main instance (QA_BASE_URL). */
+export const MAIN_INSTANCE = 'mao-booking main instance';
+
+/**
+ * A request context with the admin token and the user id, or with no headers at all. `urlVariable` names the instance:
+ * QA_BASE_URL is the main one, QA_BASE_URL_DEMO the one in demo mode (project.toml [instances.demo]).
+ */
+export function client(auth = true, urlVariable = 'QA_BASE_URL'): Promise<APIRequestContext> {
   return request.newContext({
-    baseURL: process.env.QA_BASE_URL,
+    baseURL: process.env[urlVariable],
     extraHTTPHeaders: auth ? { Authorization: `Bearer ${ADMIN_TOKEN}`, 'X-User-Id': USER_ID } : {},
   });
 }
