@@ -133,6 +133,12 @@ test('첫 화면이 열린다', async ({ page }) => {
 QA_PROJECT_SOURCE=/path/to/devjhwan-studio python -m lib.serve projects/devjhwan-studio -- npx playwright test
 ```
 
+## mao-server
+
+MAO 서버(FastAPI)입니다. 화면이 없어서 스펙은 브라우저 대신 Playwright의 `request`로 REST API와 MCP(`/mcp`)를
+부릅니다. `projects/mao-server/api.ts`가 그 도우미이고, 관리자 토큰은 `project.toml`의 `[auth.headers]`에서 읽습니다.
+GitHub와 루틴이 필요한 상태(PR, QA 검사)는 만들 수 없으니 그 동작은 프로젝트의 단위 테스트에 맡깁니다.
+
 ## qa.yml
 
 MAO 서버가 `workflow_dispatch`로 시작합니다. 입력은 `project`(프로젝트 id)와 `sha`(검사할 커밋, 40자)이고, 실행 이름은
