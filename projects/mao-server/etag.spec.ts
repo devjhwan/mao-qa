@@ -6,9 +6,8 @@
  * same etag and update_issue/amend_job take if_match. Also: concurrent writers with the same If-Match, a refused change
  * leaving the ETag valid, scopes, and that requests without the headers behave as before.
  */
-import { createHash } from 'node:crypto';
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import { ADMIN_TOKEN, client, error, json, mcp, mcpError, mcpJson, newIssue, newJob, newProject, tools, unique } from './api';
+import { ADMIN_TOKEN, client, error, json, mcp, mcpError, mcpJson, newIssue, newJob, newProject, scoped, tag, tools, unique } from './api';
 
 let api: APIRequestContext;
 let project: string;
@@ -18,18 +17,12 @@ test.beforeEach(async () => { project = await newProject(api); });
 
 const issueOf = (extra: object = {}) => newIssue(api, [project], extra);
 const get = async (path: string) => json(await api.get(path), 200);
-const tag = (data: Buffer | string) => `"${createHash('sha256').update(data).digest('hex')}"`;
 const ifMatch = (etag: string) => ({ 'If-Match': etag });
 
 async function etagOf(path: string, http = api): Promise<string> {
   const r = await http.get(path);
   await json(r, 200);
   return r.headers().etag;
-}
-
-/** A client with a new token of the scope. */
-async function scoped(scope: string): Promise<APIRequestContext> {
-  return client((await json(await api.post('/auth/tokens', { data: { name: unique('t'), scope } }), 201)).token);
 }
 
 test.describe('GET: ETag and 304', () => {
@@ -216,8 +209,8 @@ test.describe('MCP', () => {
 
 test('a matching If-Match does not widen scopes', async () => {
   const path = `/issues/${await issueOf()}`;
-  const reader = await scoped('read');
-  const writer = await scoped('write');
+  const reader = await scoped(api, 'read');
+  const writer = await scoped(api, 'write');
   try {
     const etag = await etagOf(path, reader);
     expect(etag).toBe(await etagOf(path));
@@ -285,7 +278,7 @@ test.describe('If-Match ignores W/ (job 28)', () => {
 
   test('a weak If-Match does not widen scopes', async () => {
     const path = `/issues/${await issueOf()}`;
-    const reader = await scoped('read');
+    const reader = await scoped(api, 'read');
     try {
       await json(await reader.patch(path, { data: { body: 'x' }, headers: ifMatch(`W/${await etagOf(path, reader)}`) }), 403);
     } finally {

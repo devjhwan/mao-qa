@@ -2,6 +2,7 @@
  * HTTP helpers for mao-server's Playwright specs. The server has no screens: specs call its REST API and its MCP
  * endpoint with Playwright's request context. The admin token is the one project.toml gives the server.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, request, type APIRequestContext, type APIResponse } from '@playwright/test';
@@ -18,7 +19,7 @@ export function unique(prefix: string): string {
 
 /**
  * A request context with the given bearer token, or none. `urlVariable` names the instance: QA_BASE_URL is the main
- * one, QA_BASE_URL_QUIET the one other specs leave alone (project.toml [instances.quiet]).
+ * one, the others are those of project.toml's [instances.<name>] (QA_BASE_URL_QUIET, QA_BASE_URL_UNREACHABLE).
  */
 export function client(token: string | null = ADMIN_TOKEN, urlVariable = 'QA_BASE_URL'): Promise<APIRequestContext> {
   return request.newContext({
@@ -47,6 +48,16 @@ export function raw(text: string): unknown {
 export function exactJson(value: unknown): { data: Buffer; headers: Record<string, string> } {
   const text = JSON.stringify(value, (_key, v) => (typeof v === 'bigint' ? raw(String(v)) : v));
   return { data: Buffer.from(text), headers: { 'Content-Type': 'application/json' } };
+}
+
+/** The strong ETag of a body: its quoted SHA-256. */
+export function tag(body: Buffer | string): string {
+  return `"${createHash('sha256').update(body).digest('hex')}"`;
+}
+
+/** A client with a new token of the scope. */
+export async function scoped(api: APIRequestContext, scope: string): Promise<APIRequestContext> {
+  return client((await json(await api.post('/auth/tokens', { data: { name: unique('t'), scope } }), 201)).token);
 }
 
 /** A new project (no GitHub behind it: the server never starts its jobs); returns its id. */
