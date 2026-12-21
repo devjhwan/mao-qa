@@ -26,5 +26,15 @@ HTTPS_PROXY = "http://127.0.0.1:9"
 [instances.quiet]
 port = 18012
 
+# A third instance for start-retry.spec.ts: it has a routine token and ticks every second, so it tries to start
+# sessions, but the dead proxy of [env] keeps the routine API out of reach.
+[instances.unreachable]
+port = 18022
+
+[instances.unreachable.env]
+MAO_POLL_SECONDS = "1"
+MAO_ROUTINE_TOKEN = "qa-routine-token"
+MAO_JOB_TIMEOUT_HOURS = "2"
+
 [auth.headers]
 Authorization = "Bearer qa-mao-server-admin-token-0123456789"
