@@ -3,7 +3,8 @@
 MAO 프로젝트 모두가 함께 쓰는 외부 QA 저장소입니다. QA 세션은 회귀·통합·보안 테스트를 프로젝트 저장소가 아니라
 여기에 둡니다. 테스트는 프로젝트를 자기 Docker 컨테이너에서 서버로 띄우고, 컨테이너 밖에서 **HTTP 요청으로만**
 확인합니다. 프로젝트 코드를 import하지 않습니다. 테스트는 두 종류입니다. pytest 테스트(`test_*.py`)와 브라우저로
-화면을 보는 Playwright Test 스펙(TypeScript, `*.spec.ts`)이고, 한 프로젝트가 둘 다 가질 수 있습니다. OpenAPI 문서가
+화면을 보는 Playwright Test 스펙(TypeScript, `*.spec.ts`)이고, 한 프로젝트가 둘 다 가질 수 있습니다. 지금은 모든
+프로젝트에 스펙만 있습니다. OpenAPI 문서가
 있는 프로젝트는 그 밖에 Schemathesis CLI로 문서의 모든 동작을 훑습니다(OpenAPI sweep). Python은 이 CLI를 돌리는
 데만 쓰고, 새 테스트 코드는 TypeScript로 씁니다.
 
@@ -21,7 +22,7 @@ MAO 서버는 `.github/workflows/qa.yml`을 `workflow_dispatch`로 시작해 한
 | `lib/result.py` | qa.yml이 올리는 `qa-result.json` 만들기, pytest·Playwright·Schemathesis 결과 합치기 |
 | `lib/serve.py` | pytest 없이 프로젝트를 띄우고 그 컨테이너에 명령(Playwright, OpenAPI sweep)을 실행. `QA_PROJECT`, `QA_BASE_URL`, `QA_CONTAINER`와 추가 인스턴스마다 `QA_BASE_URL_<이름>`을 넘김 |
 | `lib/sweep.py` | OpenAPI sweep: 실행 중인 프로젝트의 OpenAPI 문서를 파일로 받아 Schemathesis CLI(`uvx schemathesis@<버전> run`)로 모든 동작을 훑고, JUnit XML 보고서를 결과 조각 `schemathesis`로 바꿈. 지금은 서버 오류(5xx)만 실패 |
-| `projects/<프로젝트 id>/` | `project.toml`, `conftest.py`, pytest 테스트, Playwright 스펙(`**/*.spec.ts`) |
+| `projects/<프로젝트 id>/` | `project.toml`, Playwright 스펙(`**/*.spec.ts`). pytest 테스트가 있으면 그것과 `conftest.py` |
 | `package.json`, `package-lock.json` | TypeScript 의존성(`@playwright/test`, `typescript`, `@types/node`, 버전 고정) |
 | `playwright.config.ts` | Playwright 설정: 프로젝트 `phone`(390×844, 모바일, 터치)과 `desktop`(1280×800), 보고서, 스크린샷·trace·video |
 | `tsconfig.json` | 타입 검사 설정(`tsc`만 쓰고 파일을 만들지 않음) |
@@ -79,8 +80,16 @@ Schemathesis CLI의 버전은 qa.yml의 `uvx schemathesis@<버전>`에 고정합
    테스트는 `lib.server.start`에 `running_project.installation`을 넘겨 띄웁니다.
 
    이미지를 가져오거나(pull) 설치하거나 띄우지 못하면 `ProjectError`이고, `qa-result.json`의 `setup_error`가 됩니다.
-2. pytest 테스트가 있으면 `conftest.py`를 다른 프로젝트에서 그대로 복사합니다.
-3. `bash test.sh`로 수집되는지 보고, 프로젝트 checkout으로 직접 돌려 봅니다(Docker 필요).
+2. pytest 테스트가 있으면 `conftest.py`에 fixture `running_project`를 둡니다.
+
+   ```python
+   from pathlib import Path
+
+   from lib.server import load_project, project_fixture
+
+   running_project = project_fixture(load_project(Path(__file__).parent))
+   ```
+3. `bash test.sh`로 스펙이 목록에 나오는지 보고, 프로젝트 checkout으로 직접 돌려 봅니다(Docker 필요).
 
    ```
    QA_PROJECT_SOURCE=/path/to/mao-lab pytest projects/mao-lab
@@ -154,7 +163,8 @@ MAO 서버(FastAPI)입니다. 화면이 없어서 스펙은 브라우저 대신 
 부릅니다. `projects/mao-server/api.ts`가 그 도우미이고, 관리자 토큰은 `project.toml`의 `[auth.headers]`에서 읽습니다.
 JavaScript 숫자가 정확히 담지 못하는 정수(2^53보다 큰 id)는 bigint로 쓰고 `exactJson`으로 보냅니다. 스펙들은 기본
 인스턴스를 동시에 쓰므로 자기 프로젝트의 데이터만 봅니다. 서버 전체의 목록이 그대로여야 하는 테스트는 인스턴스
-`quiet`에서 lock을 잡고 돕니다(`etag.spec.ts`).
+`quiet`에서 lock을 잡고 돕니다(`etag.spec.ts`). 인스턴스 `unreachable`은 루틴 토큰이 있고 1초마다 돌지만 루틴 API에
+닿지 못합니다. 거절된 세션 시작을 다시 시도하는지 봅니다(`start-retry.spec.ts`).
 GitHub와 루틴이 필요한 상태(PR, QA 검사)는 만들 수 없으니 그 동작은 프로젝트의 단위 테스트에 맡깁니다.
 
 ## mao-booking
@@ -232,5 +242,5 @@ bash test.sh      # Docker와 Node가 필요함
 
 `test.sh`는 CI가 모든 pull request에 돌리는 `test` 검사입니다. 프로젝트를 띄우지 않고 브라우저도 쓰지 않습니다.
 
-1. Python: `lib/` 단위 테스트(`tests/`), 모든 프로젝트 pytest 테스트의 수집(`--collect-only`)
+1. Python: `lib/` 단위 테스트(`tests/`)
 2. TypeScript: `npm ci`, 타입 검사(`tsc`), `shared/` 단위 테스트(`-c shared/unit.config.ts`), 모든 스펙의 목록(`--list`)
