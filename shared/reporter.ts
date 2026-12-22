@@ -1,17 +1,13 @@
 /**
  * Writes the Playwright part of qa-result.json: the same schema, without project and sha.
- * qa.yml merges it with the pytest part (`python -m lib.result --part ...`).
+ * qa.yml merges it with the other parts (shared/merge-result.ts).
  *
  * Each test counts once per Playwright project (phone, desktop). A failure's test is the spec file
  * (relative to the config's directory, the repository root) and the title path, starting with the Playwright project.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
 import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestError } from '@playwright/test/reporter';
-
-export const MESSAGE_LIMIT = 2000;
-
-type Failure = { test: string; message: string };
+import { MESSAGE_LIMIT, write, type Failure } from './result';
 
 // Playwright's error messages carry terminal colors.
 const ANSI = /\u001b\[[0-9;]*m/g;
@@ -58,14 +54,12 @@ export default class QaResultReporter implements Reporter {
         counts.passed += 1;
       }
     }
-    const document = {
+    write(this.options.outputFile, {
       passed: result.status === 'passed' && counts.failed === 0 && counts.errors === 0,
       counts,
       failures: [...failures, ...this.errors],
       setup_error: null,
-    };
-    mkdirSync(dirname(this.options.outputFile), { recursive: true });
-    writeFileSync(this.options.outputFile, JSON.stringify(document, null, 2) + '\n');
+    });
   }
 
   printsToStdio(): boolean {

@@ -1,15 +1,18 @@
-import re
+import json
+import os
 import socket
 import subprocess
 import sys
+import tempfile
 import textwrap
+import threading
+import unittest
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
-import httpx
-import pytest
-
-from lib.server import (CONTAINER_TMP, Project, ProjectError, load_project, run_project, source_dir, start,
+from lib.server import (CONTAINER_TMP, Project, ProjectError, get, load_project, run_project, source_dir, start,
                         wait_ready)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,97 +58,35 @@ def make_project(**overrides) -> Project:
     return Project(**fields | overrides)
 
 
-@pytest.fixture
-def source(tmp_path):
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "app.py").write_text(APP)
-    return src
+class TempDirTestCase(unittest.TestCase):
+    """Gives every test an empty directory, self.tmp."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
 
 
-@pytest.mark.parametrize("project_dir", sorted((ROOT / "projects").iterdir()))
-def test_every_project_toml_loads(project_dir):
-    project = load_project(project_dir)
-    assert project.id == project_dir.name
-    assert project.repo.count("/") == 1 and project.ready_path.startswith("/")
-    assert re.fullmatch(r"[a-z0-9./-]+:[\w.-]+", project.image)  # an image with a tag
+def serve_http(test: unittest.TestCase, status: int, document: dict) -> tuple[str, list]:
+    """Start a local HTTP server that answers every GET with `document` until the test ends: its URL and the
+    requests seen, as (path, headers)."""
+    seen = []
 
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, dict(self.headers)))
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(json.dumps(document).encode())
 
-def test_load_project_reads_fields_and_auth_headers(tmp_path):
-    directory = write_toml(tmp_path / "demo", """
-        repo = "o/demo"
-        image = "python:3.13-slim"
-        install = "pip install ."
-        run = "python -m demo"
-        port = 9000
-        ready_path = "/health"
-        openapi_path = "/openapi.json"
-        [env]
-        TOKEN = "t"
-        [auth.headers]
-        Authorization = "Bearer t"
-    """)
-    project = load_project(directory)
-    assert project == Project(id="demo", repo="o/demo", image=IMAGE, install="pip install .", run="python -m demo", port=9000,
-                              ready_path="/health", openapi_path="/openapi.json", env={"TOKEN": "t"},
-                              auth_headers={"Authorization": "Bearer t"})
+        def log_message(self, *args):
+            pass
 
-
-MINIMAL_TOML = """
-    repo = "o/demo"
-    image = "python:3.13-slim"
-    install = "true"
-    run = "true"
-    port = 9000
-    ready_path = "/health"
-"""
-
-
-def test_load_project_allows_no_openapi_source(tmp_path):
-    project = load_project(write_toml(tmp_path / "demo", MINIMAL_TOML))
-    assert project.openapi_path is None and project.openapi_command is None
-
-
-def test_load_project_refuses_both_openapi_sources(tmp_path):
-    directory = write_toml(tmp_path / "demo", MINIMAL_TOML + 'openapi_path = "/a"\nopenapi_command = "b"')
-    with pytest.raises(ProjectError, match="at most one"):
-        load_project(directory)
-
-
-def test_load_project_reads_extra_instances(tmp_path):
-    project = load_project(write_toml(tmp_path / "demo", MINIMAL_TOML + """
-    [env]
-    TOKEN = "t"
-    MODE = "normal"
-    [instances.demo]
-    port = 9001
-    [instances.demo.env]
-    MODE = "demo"
-    [instances.plain]
-    port = 9002
-    """))
-    base = replace(project, instances={})
-    assert (base.port, base.env) == (9000, {"TOKEN": "t", "MODE": "normal"})
-    assert project.instances == {"demo": replace(base, port=9001, env={"TOKEN": "t", "MODE": "demo"}),
-                                 "plain": replace(base, port=9002)}
-
-
-@pytest.mark.parametrize("instance, message", [
-    ("[instances.my-demo]\nport = 9001", "instance name 'my-demo'"),
-    ("[instances.demo.env]\nMODE = 'demo'", "takes port"),
-    ("[instances.demo]\nport = 9001\nrun = 'other'", "takes port"),
-])
-def test_load_project_refuses_a_wrong_instance(tmp_path, instance, message):
-    with pytest.raises(ProjectError, match=message):
-        load_project(write_toml(tmp_path / "demo", textwrap.dedent(MINIMAL_TOML) + instance))
-
-
-def test_source_dir_needs_an_existing_directory(monkeypatch, tmp_path):
-    monkeypatch.delenv("QA_PROJECT_SOURCE", raising=False)
-    with pytest.raises(ProjectError, match="QA_PROJECT_SOURCE"):
-        source_dir()
-    monkeypatch.setenv("QA_PROJECT_SOURCE", str(tmp_path))
-    assert source_dir() == tmp_path.resolve()
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}", seen
 
 
 def docker_names(kind: str) -> list[str]:
@@ -157,74 +98,180 @@ def docker_names(kind: str) -> list[str]:
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=True).stdout.split()
 
 
-def test_run_project_installs_once_and_runs_in_a_container(source, tmp_path, monkeypatch):
-    monkeypatch.setenv("QA_ONLY_SECRET", "must not reach the project")
-    monkeypatch.setenv("LANG", "C.UTF-8")
-    project = make_project()
-    with run_project(project, source, tmp_path / "work") as running:
-        env = httpx.get(running.base_url + "/env", trust_env=False).json()["env"]
-        installed = running.run("cat /installed").stdout.strip()
-        tmp_files = running.run(f"ls -A {CONTAINER_TMP}").stdout
-        failed = running.run("echo oops >&2; exit 4")
-        assert docker_names("containers") == [running.container]
-        assert len(docker_names("images")) == 1
-    assert running.base_url == f"http://127.0.0.1:{project.port}"
-    assert (source / "installed").read_text() == "yes\n"
-    assert installed == f"{CONTAINER_TMP}/data.db"
-    assert tmp_files == ""
-    assert (failed.returncode, failed.stderr) == (4, "oops\n")
-    assert env["APP_DATA"] == f"{CONTAINER_TMP}/data.db" and env["LANG"] == "C.UTF-8"
-    assert "QA_ONLY_SECRET" not in env
-    with pytest.raises(httpx.ConnectError):
-        httpx.get(running.base_url + "/ready", trust_env=False)
-    assert docker_names("containers") == [] and docker_names("images") == []
+def in_container(container: str, command: str) -> str:
+    """The output of a shell command run in a container."""
+    return subprocess.run(["docker", "exec", container, "sh", "-c", command],
+                          capture_output=True, text=True, check=True).stdout
 
 
-def test_another_instance_runs_from_the_same_install(source, tmp_path):
-    project = make_project()
-    with run_project(project, source, tmp_path / "work") as running:
-        (source / "installed").unlink()
-        other = replace(project, port=free_port(), env=project.env | {"APP_EXTRA": "1"})
-        with start(other, running.installation, tmp_path / "other") as instance:
-            env = httpx.get(instance.base_url + "/env", trust_env=False).json()["env"]
-            assert instance.run("cat /installed").stdout.strip() == f"{CONTAINER_TMP}/data.db"
-            assert instance.container != running.container
-        assert httpx.get(running.base_url + "/ready", trust_env=False).status_code == 200
-    assert env["APP_EXTRA"] == "1" and env["APP_PORT"] == str(other.port)
-    assert not (source / "installed").exists()  # not installed again
-    assert docker_names("containers") == []
+MINIMAL_TOML = textwrap.dedent("""
+    repo = "o/demo"
+    image = "python:3.13-slim"
+    install = "true"
+    run = "true"
+    port = 9000
+    ready_path = "/health"
+""")
 
 
-def test_unpullable_image_is_reported(source, tmp_path):
-    project = make_project(image="127.0.0.1:9/mao-qa-missing:none")
-    with pytest.raises(ProjectError, match="could not pull image 127.0.0.1:9/mao-qa-missing:none"):
-        with run_project(project, source, tmp_path / "work"):
-            pass
+class LoadProjectTest(TempDirTestCase):
+    def test_every_project_toml_loads(self):
+        for project_dir in sorted((ROOT / "projects").iterdir()):
+            with self.subTest(project_dir.name):
+                project = load_project(project_dir)
+                self.assertEqual(project.id, project_dir.name)
+                self.assertEqual(project.repo.count("/"), 1)
+                self.assertTrue(project.ready_path.startswith("/"))
+                self.assertRegex(project.image, r"^[a-z0-9./-]+:[\w.-]+$")  # an image with a tag
+
+    def test_reads_fields_and_auth_headers(self):
+        directory = write_toml(self.tmp / "demo", """
+            repo = "o/demo"
+            image = "python:3.13-slim"
+            install = "pip install ."
+            run = "python -m demo"
+            port = 9000
+            ready_path = "/health"
+            openapi_path = "/openapi.json"
+            [env]
+            TOKEN = "t"
+            [auth.headers]
+            Authorization = "Bearer t"
+        """)
+        self.assertEqual(load_project(directory), Project(
+            id="demo", repo="o/demo", image=IMAGE, install="pip install .", run="python -m demo", port=9000,
+            ready_path="/health", openapi_path="/openapi.json", env={"TOKEN": "t"},
+            auth_headers={"Authorization": "Bearer t"}))
+
+    def test_allows_no_openapi_source(self):
+        project = load_project(write_toml(self.tmp / "demo", MINIMAL_TOML))
+        self.assertIsNone(project.openapi_path)
+        self.assertIsNone(project.openapi_command)
+
+    def test_refuses_both_openapi_sources(self):
+        directory = write_toml(self.tmp / "demo", MINIMAL_TOML + 'openapi_path = "/a"\nopenapi_command = "b"')
+        with self.assertRaisesRegex(ProjectError, "at most one"):
+            load_project(directory)
+
+    def test_reads_extra_instances(self):
+        project = load_project(write_toml(self.tmp / "demo", MINIMAL_TOML + textwrap.dedent("""
+            [env]
+            TOKEN = "t"
+            MODE = "normal"
+            [instances.demo]
+            port = 9001
+            [instances.demo.env]
+            MODE = "demo"
+            [instances.plain]
+            port = 9002
+        """)))
+        base = replace(project, instances={})
+        self.assertEqual((base.port, base.env), (9000, {"TOKEN": "t", "MODE": "normal"}))
+        self.assertEqual(project.instances, {"demo": replace(base, port=9001, env={"TOKEN": "t", "MODE": "demo"}),
+                                             "plain": replace(base, port=9002)})
+
+    def test_refuses_a_wrong_instance(self):
+        for i, (instance, message) in enumerate([
+            ("[instances.my-demo]\nport = 9001", "instance name 'my-demo'"),
+            ("[instances.demo.env]\nMODE = 'demo'", "takes port"),
+            ("[instances.demo]\nport = 9001\nrun = 'other'", "takes port"),
+        ]):
+            with self.subTest(instance), self.assertRaisesRegex(ProjectError, message):
+                load_project(write_toml(self.tmp / str(i), MINIMAL_TOML + instance))
 
 
-def test_failed_install_is_reported(source, tmp_path):
-    project = make_project(install="python -c 'import sys; print(\"boom\"); sys.exit(3)'")
-    with pytest.raises(ProjectError, match=r"install failed with exit code 3(.|\n)*boom"):
-        with run_project(project, source, tmp_path / "work"):
-            pass
-    assert docker_names("containers") == [] and docker_names("images") == []
+class SourceDirTest(TempDirTestCase):
+    def test_needs_an_existing_directory(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("QA_PROJECT_SOURCE", None)
+            with self.assertRaisesRegex(ProjectError, "QA_PROJECT_SOURCE"):
+                source_dir()
+            os.environ["QA_PROJECT_SOURCE"] = str(self.tmp)
+            self.assertEqual(source_dir(), self.tmp.resolve())
 
 
-def test_project_that_exits_is_reported(source, tmp_path):
-    project = make_project(run="python -c 'print(\"crashed\"); raise SystemExit(2)'")
-    with pytest.raises(ProjectError, match=r"exited with code 2(.|\n)*crashed"):
-        with run_project(project, source, tmp_path / "work"):
-            pass
-    assert docker_names("containers") == [] and docker_names("images") == []
+class GetTest(unittest.TestCase):
+    @mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"})
+    def test_sends_the_path_and_headers_without_a_proxy(self):
+        url, seen = serve_http(self, 404, {"a": 1})
+        self.assertEqual(get(url + "/x?y=1", {"Authorization": "Bearer t"}), (404, b'{"a": 1}'))
+        path, headers = seen[0]
+        self.assertEqual((path, headers["Authorization"]), ("/x?y=1", "Bearer t"))
 
 
-def test_wait_ready_gives_up_after_the_timeout(tmp_path):
-    log = tmp_path / "log"
-    log.write_text("still starting")
-    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-    try:
-        with pytest.raises(ProjectError, match=r"did not answer 2xx within 0.5 s(.|\n)*still starting"):
-            wait_ready(f"http://127.0.0.1:{free_port()}/ready", process, 0.5, log)
-    finally:
-        process.kill()
-        process.wait()
+class RunProjectTest(TempDirTestCase):
+    def setUp(self):
+        super().setUp()
+        self.source = self.tmp / "src"
+        self.source.mkdir()
+        (self.source / "app.py").write_text(APP)
+
+    def assert_nothing_left(self):
+        self.assertEqual(docker_names("containers"), [])
+        self.assertEqual(docker_names("images"), [])
+
+    def assert_not_started(self, project: Project, message: str):
+        with self.assertRaisesRegex(ProjectError, message):
+            with run_project(project, self.source, self.tmp / "work"):
+                pass
+        self.assert_nothing_left()
+
+    @mock.patch.dict(os.environ, {"QA_ONLY_SECRET": "must not reach the project", "LANG": "C.UTF-8"})
+    def test_installs_once_and_runs_in_a_container(self):
+        project = make_project()
+        with run_project(project, self.source, self.tmp / "work") as running:
+            env = json.loads(get(running.base_url + "/env")[1])["env"]
+            installed = in_container(running.container, "cat /installed").strip()
+            tmp_files = in_container(running.container, f"ls -A {CONTAINER_TMP}")
+            self.assertEqual(docker_names("containers"), [running.container])
+            self.assertEqual(len(docker_names("images")), 1)
+        self.assertEqual(running.base_url, f"http://127.0.0.1:{project.port}")
+        self.assertEqual((self.source / "installed").read_text(), "yes\n")
+        self.assertEqual(installed, f"{CONTAINER_TMP}/data.db")
+        self.assertEqual(tmp_files, "")
+        self.assertEqual(env["APP_DATA"], f"{CONTAINER_TMP}/data.db")
+        self.assertEqual(env["LANG"], "C.UTF-8")
+        self.assertNotIn("QA_ONLY_SECRET", env)
+        with self.assertRaises(ConnectionRefusedError):
+            get(running.base_url + "/ready")
+        self.assert_nothing_left()
+
+    def test_another_instance_runs_from_the_same_install(self):
+        project = make_project()
+        with run_project(project, self.source, self.tmp / "work") as running:
+            (self.source / "installed").unlink()
+            other = replace(project, port=free_port(), env=project.env | {"APP_EXTRA": "1"})
+            with start(other, running.installation, self.tmp / "other") as instance:
+                env = json.loads(get(instance.base_url + "/env")[1])["env"]
+                self.assertEqual(in_container(instance.container, "cat /installed").strip(),
+                                 f"{CONTAINER_TMP}/data.db")
+                self.assertNotEqual(instance.container, running.container)
+            self.assertEqual(get(running.base_url + "/ready")[0], 200)
+        self.assertEqual((env["APP_EXTRA"], env["APP_PORT"]), ("1", str(other.port)))
+        self.assertFalse((self.source / "installed").exists())  # not installed again
+        self.assert_nothing_left()
+
+    def test_unpullable_image_is_reported(self):
+        self.assert_not_started(make_project(image="127.0.0.1:9/mao-qa-missing:none"),
+                                "could not pull image 127.0.0.1:9/mao-qa-missing:none")
+
+    def test_failed_install_is_reported(self):
+        self.assert_not_started(make_project(install="python -c 'import sys; print(\"boom\"); sys.exit(3)'"),
+                                r"install failed with exit code 3(.|\n)*boom")
+
+    def test_project_that_exits_is_reported(self):
+        self.assert_not_started(make_project(run="python -c 'print(\"crashed\"); raise SystemExit(2)'"),
+                                r"exited with code 2(.|\n)*crashed")
+
+
+class WaitReadyTest(TempDirTestCase):
+    def test_gives_up_after_the_timeout(self):
+        log = self.tmp / "log"
+        log.write_text("still starting")
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            with self.assertRaisesRegex(ProjectError, r"did not answer 2xx within 0.5 s(.|\n)*still starting"):
+                wait_ready(f"http://127.0.0.1:{free_port()}/ready", process, 0.5, log)
+        finally:
+            process.kill()
+            process.wait()
